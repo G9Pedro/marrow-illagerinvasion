@@ -8,7 +8,8 @@ commit `1eadb2552999da9cc265be57fe294f313d8f9d97`, MIT License including assets
   without the files nothing here uses, and without the ones listed below as drawn new.
 - Drawn new for this port, under the port's license, because upstream's files were mostly Minecraft's pixels:
   `textures/block/imbuing_table_bottom.png`, `textures/block/magic_fire_0.png` and `magic_fire_1.png`,
-  `textures/entity/skullbolt.png`, `textures/item/unusual_dust.png`, `textures/item/horn_of_sight.png`, and the spawn
+  `textures/entity/skullbolt.png`, `textures/item/unusual_dust.png`, `textures/item/horn_of_sight.png`,
+  `textures/item/platinum_infused_hatchet.png`, `textures/item/primal_essence.png`, and the spawn
   eggs of the basher, inquisitor, invoker, marauder, necromancer and provoker.
 - Upstream's mob skins with the parts taken from Minecraft (face, hands, trousers and the clothes under upstream's
   additions) painted new: `textures/entity/basher.png`, `provoker.png`, `inquisitor.png`, `archivist.png`.

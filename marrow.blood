@@ -3,7 +3,7 @@
 Mod {
     id: "illagerinvasion"
     name: "Illager Invasion (Unofficial Marrow Port)"
-    version: "0.0.1"
+    version: "0.0.2"
     description: "New illagers with their own attacks, an imbuing table, a throwable hatchet, the Horn of Sight and new structures. Unofficial Marrow port of Illager Invasion."
     side: .Both
     sdk: "^0.3.18"
