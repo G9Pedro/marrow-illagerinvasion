@@ -1,0 +1,18 @@
+namespace illagerinvasion
+
+// Extra drops from vanilla illagers, from upstream's injected tables.
+
+/// Adds the mod's table of a vanilla mob to its drops.
+pub fn on_loot_modify() needs { marrow.WorldWrite } {
+    let .Some(info) = marrow.WorldWrite.loot_info() else { return }
+    let mobs: [str; 3] = ["pillager", "ravager", "illusioner"]
+    for mob in mobs {
+        if info.table_hash == mc("entities/$mob") {
+            let _: bool = marrow.WorldWrite.loot_edit(marrow.LootEdit {
+                op: marrow.LOOT_EDIT_ADD_TABLE, count: 0u32, meta_id: 0u32, flags: 0u32,
+                a_hash: mod_hash("inject/entities/$mob"), b_hash: 0u64
+            })
+            return
+        }
+    }
+}

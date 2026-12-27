@@ -1,0 +1,1310 @@
+{
+ "version": 1,
+ "id": "illagerinvasion",
+ "title": "Every new illager in the game, and one imbue at the table",
+ "description": "Pictures and a live check of illagerinvasion.",
+ "mods": [
+  "illagerinvasion"
+ ],
+ "mc_versions": [
+  "26.4.1"
+ ],
+ "strict_input": false,
+ "strict_logs": false,
+ "seed": "0x6D6172726F77",
+ "seed_u64": 120265299357559,
+ "viewport": [
+  1280,
+  720
+ ],
+ "gui_scale": 2,
+ "env": {
+  "ALSOFT_DRIVERS": "null"
+ },
+ "options": {
+  "tutorialStep": "none",
+  "narrator": 0,
+  "soundCategory_master": 0,
+  "guiScale": 2,
+  "overrideWidth": 1280,
+  "overrideHeight": 720,
+  "renderClouds": "false",
+  "graphicsMode": 1,
+  "bobView": false,
+  "fov": 70,
+  "gamma": 0.5,
+  "pauseOnLostFocus": false
+ },
+ "world": {
+  "name": "live_illagerinvasion",
+  "preset": "superflat",
+  "mode": "creative",
+  "cheats": true,
+  "time": 6000,
+  "weather": "clear"
+ },
+ "preamble": [
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/gamerule send_command_feedback false"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/gamerule command_block_output false"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/gamerule show_advancement_messages false"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/gamerule advance_time false"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/gamerule advance_weather false"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/gamerule spawn_mobs false"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/gamerule spawn_phantoms false"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/gamerule spawn_wandering_traders false"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/gamerule spawn_patrols false"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/gamerule immediate_respawn true"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/time set 6000"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/weather clear 1000000"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/difficulty easy"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/gamemode creative @p"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/clear @p"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/kill @e[type=!minecraft:player]"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/recipe give @p *"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "fill_blocks",
+    "min": [
+     -16,
+     63,
+     -16
+    ],
+    "max": [
+     16,
+     63,
+     16
+    ],
+    "id": "minecraft:smooth_stone"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "fill_blocks",
+    "min": [
+     -16,
+     64,
+     -16
+    ],
+    "max": [
+     16,
+     76,
+     16
+    ],
+    "id": "minecraft:air"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "select_hotbar",
+    "slot": 0
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "teleport",
+    "pos": [
+     0.5,
+     64,
+     0.5
+    ],
+    "yaw": 0,
+    "pitch": 15,
+    "dim": 0
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 4
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "frames": 4
+   }
+  }
+ ],
+ "steps": [
+  {
+   "type": "wait_state",
+   "field": "client.ready",
+   "value": true,
+   "timeout_ms": 60000,
+   "poll_ms": 50
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 40
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 40
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 40
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "fill_blocks",
+    "min": [
+     -8,
+     64,
+     10
+    ],
+    "max": [
+     8,
+     68,
+     10
+    ],
+    "id": "minecraft:dark_oak_planks"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "fill_blocks",
+    "min": [
+     -8,
+     64,
+     9
+    ],
+    "max": [
+     -8,
+     68,
+     9
+    ],
+    "id": "minecraft:dark_oak_log"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "fill_blocks",
+    "min": [
+     -4,
+     64,
+     9
+    ],
+    "max": [
+     -4,
+     68,
+     9
+    ],
+    "id": "minecraft:dark_oak_log"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "fill_blocks",
+    "min": [
+     4,
+     64,
+     9
+    ],
+    "max": [
+     4,
+     68,
+     9
+    ],
+    "id": "minecraft:dark_oak_log"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "fill_blocks",
+    "min": [
+     8,
+     64,
+     9
+    ],
+    "max": [
+     8,
+     68,
+     9
+    ],
+    "id": "minecraft:dark_oak_log"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "fill_blocks",
+    "min": [
+     -7,
+     64,
+     7
+    ],
+    "max": [
+     7,
+     64,
+     9
+    ],
+    "id": "minecraft:polished_andesite"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/summon illagerinvasion:basher 5.5 64 5.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b,Rotation:[180f,0f]}"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/summon illagerinvasion:provoker 3.5 64 5.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b,Rotation:[180f,0f]}"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/summon illagerinvasion:marauder 1.5 64 5.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b,Rotation:[180f,0f]}"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/summon illagerinvasion:necromancer -0.5 64 5.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b,Rotation:[180f,0f]}"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/summon illagerinvasion:sorcerer -2.5 64 5.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b,Rotation:[180f,0f]}"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/summon illagerinvasion:archivist -4.5 64 5.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b,Rotation:[180f,0f]}"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/summon illagerinvasion:inquisitor 4.5 65 8.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b,Rotation:[180f,0f]}"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/summon illagerinvasion:alchemist 2.5 65 8.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b,Rotation:[180f,0f]}"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/summon illagerinvasion:firecaller 0.5 65 8.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b,Rotation:[180f,0f]}"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/summon illagerinvasion:invoker -1.5 65 8.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b,Rotation:[180f,0f]}"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/summon illagerinvasion:surrendered -3.5 65 8.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b,Rotation:[180f,0f]}"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/summon minecraft:illusioner -5.5 65 8.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b,Rotation:[180f,0f]}"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "teleport",
+    "pos": [
+     0,
+     65.2,
+     -0.2
+    ],
+    "yaw": 0,
+    "pitch": 7,
+    "dim": 0
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 4
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 40
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 20
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/execute if entity @e[type=illagerinvasion:basher] run setblock -15 62 -15 minecraft:gold_block"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 2
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/execute if entity @e[type=illagerinvasion:provoker] run setblock -14 62 -15 minecraft:gold_block"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 2
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/execute if entity @e[type=illagerinvasion:marauder] run setblock -13 62 -15 minecraft:gold_block"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 2
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/execute if entity @e[type=illagerinvasion:necromancer] run setblock -12 62 -15 minecraft:gold_block"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 2
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/execute if entity @e[type=illagerinvasion:sorcerer] run setblock -11 62 -15 minecraft:gold_block"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 2
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/execute if entity @e[type=illagerinvasion:archivist] run setblock -10 62 -15 minecraft:gold_block"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 2
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/execute if entity @e[type=illagerinvasion:inquisitor] run setblock -9 62 -15 minecraft:gold_block"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 2
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/execute if entity @e[type=illagerinvasion:alchemist] run setblock -8 62 -15 minecraft:gold_block"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 2
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/execute if entity @e[type=illagerinvasion:firecaller] run setblock -7 62 -15 minecraft:gold_block"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 2
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/execute if entity @e[type=illagerinvasion:invoker] run setblock -6 62 -15 minecraft:gold_block"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 2
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/execute if entity @e[type=illagerinvasion:surrendered] run setblock -5 62 -15 minecraft:gold_block"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 2
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "key",
+    "key": "F1",
+    "action": "tap"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 2
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 3
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "frames": 6
+   }
+  },
+  {
+   "method": "GET",
+   "path": "/screenshot?stage=final",
+   "expect_status": 200,
+   "expect_content_type": "image/png",
+   "save": "cover.png"
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "key",
+    "key": "F1",
+    "action": "tap"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 2
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "key",
+    "key": "F1",
+    "action": "tap"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 2
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "teleport",
+    "pos": [
+     3.5,
+     64,
+     2.2
+    ],
+    "yaw": 0,
+    "pitch": 4,
+    "dim": 0
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 4
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 5
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 3
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "frames": 6
+   }
+  },
+  {
+   "method": "GET",
+   "path": "/screenshot?stage=final",
+   "expect_status": 200,
+   "expect_content_type": "image/png",
+   "save": "front_left.png"
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "teleport",
+    "pos": [
+     -2.5,
+     64,
+     2.2
+    ],
+    "yaw": 0,
+    "pitch": 4,
+    "dim": 0
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 4
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 5
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 3
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "frames": 6
+   }
+  },
+  {
+   "method": "GET",
+   "path": "/screenshot?stage=final",
+   "expect_status": 200,
+   "expect_content_type": "image/png",
+   "save": "front_right.png"
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "key",
+    "key": "F1",
+    "action": "tap"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 2
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/kill @e[type=!minecraft:player]"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 30
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/kill @e[type=item]"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/item replace entity @p hotbar.2 with illagerinvasion:hallowed_gem"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/item replace entity @p hotbar.0 with minecraft:diamond_sword[enchantments={sharpness:5}]"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/item replace entity @p hotbar.1 with minecraft:enchanted_book[stored_enchantments={sharpness:5}]"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/setblock 0 64 3 illagerinvasion:imbuing_table"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "select_hotbar",
+    "slot": 5
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "teleport",
+    "pos": [
+     0.5,
+     64,
+     1.2
+    ],
+    "yaw": 0,
+    "pitch": 25,
+    "dim": 0
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 4
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "click",
+    "x": 320,
+    "y": 180,
+    "button": 1,
+    "action": "tap",
+    "space": "gui"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 4
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 10
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "click",
+    "x": 248,
+    "y": 247,
+    "button": 0,
+    "action": "tap",
+    "space": "gui"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 4
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "click",
+    "x": 266,
+    "y": 247,
+    "button": 0,
+    "action": "tap",
+    "space": "gui"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 4
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "click",
+    "x": 284,
+    "y": 247,
+    "button": 0,
+    "action": "tap",
+    "space": "gui"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 4
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 5
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "mouse_move",
+    "x": 320,
+    "y": 119,
+    "space": "gui"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 2
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 3
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "frames": 6
+   }
+  },
+  {
+   "method": "GET",
+   "path": "/screenshot?stage=final",
+   "expect_status": 200,
+   "expect_content_type": "image/png",
+   "save": "imbuing.png"
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "click",
+    "x": 320,
+    "y": 119,
+    "button": 0,
+    "action": "tap",
+    "space": "gui"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 4
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 10
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/execute if items entity @p hotbar.0 minecraft:diamond_sword[enchantments={sharpness:6}] run setblock -4 62 -15 minecraft:gold_block"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 2
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "cmd",
+    "text": "/execute unless items entity @p hotbar.2 illagerinvasion:hallowed_gem run setblock -3 62 -15 minecraft:gold_block"
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/wait",
+   "body": {
+    "ticks": 2
+   }
+  },
+  {
+   "method": "POST",
+   "path": "/act",
+   "body": {
+    "type": "quit"
+   }
+  }
+ ],
+ "assertions": [
+  {
+   "type": "block_state",
+   "pos": [
+    -15,
+    62,
+    -15
+   ],
+   "block": "minecraft:gold_block",
+   "note": "if entity @e[type=illagerinvasion:basher]"
+  },
+  {
+   "type": "block_state",
+   "pos": [
+    -14,
+    62,
+    -15
+   ],
+   "block": "minecraft:gold_block",
+   "note": "if entity @e[type=illagerinvasion:provoker]"
+  },
+  {
+   "type": "block_state",
+   "pos": [
+    -13,
+    62,
+    -15
+   ],
+   "block": "minecraft:gold_block",
+   "note": "if entity @e[type=illagerinvasion:marauder]"
+  },
+  {
+   "type": "block_state",
+   "pos": [
+    -12,
+    62,
+    -15
+   ],
+   "block": "minecraft:gold_block",
+   "note": "if entity @e[type=illagerinvasion:necromancer]"
+  },
+  {
+   "type": "block_state",
+   "pos": [
+    -11,
+    62,
+    -15
+   ],
+   "block": "minecraft:gold_block",
+   "note": "if entity @e[type=illagerinvasion:sorcerer]"
+  },
+  {
+   "type": "block_state",
+   "pos": [
+    -10,
+    62,
+    -15
+   ],
+   "block": "minecraft:gold_block",
+   "note": "if entity @e[type=illagerinvasion:archivist]"
+  },
+  {
+   "type": "block_state",
+   "pos": [
+    -9,
+    62,
+    -15
+   ],
+   "block": "minecraft:gold_block",
+   "note": "if entity @e[type=illagerinvasion:inquisitor]"
+  },
+  {
+   "type": "block_state",
+   "pos": [
+    -8,
+    62,
+    -15
+   ],
+   "block": "minecraft:gold_block",
+   "note": "if entity @e[type=illagerinvasion:alchemist]"
+  },
+  {
+   "type": "block_state",
+   "pos": [
+    -7,
+    62,
+    -15
+   ],
+   "block": "minecraft:gold_block",
+   "note": "if entity @e[type=illagerinvasion:firecaller]"
+  },
+  {
+   "type": "block_state",
+   "pos": [
+    -6,
+    62,
+    -15
+   ],
+   "block": "minecraft:gold_block",
+   "note": "if entity @e[type=illagerinvasion:invoker]"
+  },
+  {
+   "type": "block_state",
+   "pos": [
+    -5,
+    62,
+    -15
+   ],
+   "block": "minecraft:gold_block",
+   "note": "if entity @e[type=illagerinvasion:surrendered]"
+  },
+  {
+   "type": "pixel_sanity",
+   "file": "cover.png"
+  },
+  {
+   "type": "pixel_sanity",
+   "file": "front_left.png"
+  },
+  {
+   "type": "pixel_sanity",
+   "file": "front_right.png"
+  },
+  {
+   "type": "pixel_sanity",
+   "file": "imbuing.png"
+  },
+  {
+   "type": "block_state",
+   "pos": [
+    -4,
+    62,
+    -15
+   ],
+   "block": "minecraft:gold_block",
+   "note": "if items entity @p hotbar.0 minecraft:diamond_sword[enchantments={sharpness:6}]"
+  },
+  {
+   "type": "block_state",
+   "pos": [
+    -3,
+    62,
+    -15
+   ],
+   "block": "minecraft:gold_block",
+   "note": "unless items entity @p hotbar.2 illagerinvasion:hallowed_gem"
+  },
+  {
+   "type": "block_state",
+   "pos": [
+    0,
+    64,
+    3
+   ],
+   "block": "illagerinvasion:imbuing_table"
+  }
+ ]
+}

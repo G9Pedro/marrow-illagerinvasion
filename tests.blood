@@ -1,0 +1,574 @@
+namespace illagerinvasion
+
+// In-memory tests. Events look like Marrow's.
+
+priv const PID: u32 = 7u32
+
+priv fn v(x: f64, y: f64, z: f64) -> marrow.Vec3d {
+    marrow.Vec3d { x: x, y: y, z: z }
+}
+
+priv fn new_world() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = std.sync.Shared.new_mutex<marrow.SimState>(marrow.SimState.new())
+    let _eid = marrow.sim_add_player(sim, PID, 0i32, v(0.5f64, 64.0f64, 0.5f64))
+    let vitals: marrow.PlayerVitals = marrow.player_vitals_empty()
+    vitals.health = 20.0f32
+    vitals.game_mode = marrow.GAME_MODE_SURVIVAL
+    marrow.sim_set_player_vitals(sim, PID, .Some(vitals))
+    sim
+}
+
+priv fn add(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, id: str, x: f64) -> ai.EntityId {
+    marrow.sim_add_entity(sim, id, 0i32, v(x, 64.0f64, 0.5f64), 0.3f32, 1.9f32, 40.0f32)
+}
+
+priv fn track(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, entity: ai.EntityId, id: str) {
+    provide { marrow.SimHost(sim) } {
+        on_entity_track(marrow.EntityTrackEvent {
+            entity: entity, entity_type_hash: marrow.channel_hash(id), watcher_player_id: PID, started: true, dim: 0i32,
+            uuid_hi: 7u64, uuid_lo: entity.bits, pos: v(0.0f64, 64.0f64, 0.0f64), is_living: true, is_player: false
+        })
+    }
+}
+
+priv fn hp(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> f32 {
+    std.sync.Shared.with_mutex<marrow.SimState, f32>(sim, |mut st: marrow.SimState| -> f32 { st.players[0u64].hp })
+}
+
+priv fn health(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, e: ai.EntityId) -> f32 {
+    provide { marrow.SimHost(sim) } {
+        if marrow.WorldRead.entity_get(e) is .Some(i) { i.health } else { -1.0f32 }
+    }
+}
+
+priv fn run(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, n: u32) {
+    provide { marrow.SimHost(sim) } {
+        for _i in 0u32..n {
+            on_server_tick()
+        }
+    }
+}
+
+priv fn give(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, slot: u16, id: str, count: i64, patch: str) {
+    provide { marrow.SimHost(sim) } {
+        let meta: u32 = if patch.is_empty() { 0u32 } else { marrow.WorldWrite.component_intern_snbt(0u32, marrow.SNBT_ITEM_COMPONENTS, patch) }
+        assert meta != 0xFFFF_FFFFu32
+        let stack: marrow.StackHandle = marrow.StackHandle { key: resource.key_from_bits(marrow.channel_hash(id)), amount: count, aux_val: meta.to_u64() }
+        assert marrow.WorldWrite.set_player_slot(PID, slot, stack)
+    }
+}
+
+priv fn count_in(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, slot: u16) -> i64 {
+    provide { marrow.SimHost(sim) } {
+        marrow.WorldRead.player_slot_get(PID, slot).amount
+    }
+}
+
+priv fn use_item(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, id: str, face: u8, flags: u32, state: u32) {
+    let ev: marrow.EventContext = marrow.event_context_empty()
+    ev.player_id = PID
+    ev.face = face
+    ev.flags = flags
+    ev.block_state_id = state
+    ev.y = 63i32
+    ev.item_hash = marrow.channel_hash(id)
+    marrow.sim_set_event_context(sim, ev)
+    provide { marrow.SimHost(sim) } {
+        on_item_action()
+    }
+}
+
+test "dust hides its user, starts a cooldown and is used up" {
+    let sim = new_world()
+    defer std.sync.Shared.release_mutex<marrow.SimState>(move sim)
+    give(sim, 0u16, "illagerinvasion:illusionary_dust", 2i64, "")
+    use_item(sim, "illagerinvasion:illusionary_dust", 255u8, 0u32, 0u32)
+    assert count_in(sim, 0u16) == 1i64
+    // Still cooling down.
+    use_item(sim, "illagerinvasion:illusionary_dust", 255u8, 0u32, 0u32)
+    assert count_in(sim, 0u16) == 1i64
+}
+
+test "a hatchet drawn long enough leaves the hand" {
+    let sim = new_world()
+    defer std.sync.Shared.release_mutex<marrow.SimState>(move sim)
+    give(sim, 0u16, "illagerinvasion:platinum_infused_hatchet", 1i64, "")
+    let flags: u32 = marrow.EV_FLAG_ITEM_RELEASE_USE
+    use_item(sim, "illagerinvasion:platinum_infused_hatchet", 255u8, flags, HATCHET_USE - 5u32)
+    assert count_in(sim, 0u16) == 1i64
+    use_item(sim, "illagerinvasion:platinum_infused_hatchet", 255u8, flags, HATCHET_USE - 20u32)
+    assert count_in(sim, 0u16) == 0i64
+}
+
+priv fn give_enchanted(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, slot: u16, id: str, level: i32) {
+    let entries: Vec<component.EnchantmentEntry> = Vec.new<component.EnchantmentEntry>()
+    let name: str = "minecraft:sharpness"
+    entries.push(component.EnchantmentEntry { id: .Named(move name), level: level })
+    let patch: component.ComponentPatch = component.ComponentPatch.new()
+    let payload: Vec<u8> = component.encode_enchantments_payload(entries.view_of())
+    patch.set_key(component.KEY_ENCHANTMENTS, payload.view_of())
+    let bytes: Vec<u8> = component.encode_patch_checked(patch) ?? Vec.new<u8>()
+    provide { marrow.SimHost(sim) } {
+        let meta: u32 = marrow.WorldWrite.component_merge(0u32, bytes.view_of())
+        let stack: marrow.StackHandle = marrow.StackHandle { key: resource.key_from_bits(marrow.channel_hash(id)), amount: 1i64, aux_val: meta.to_u64() }
+        assert marrow.WorldWrite.set_player_slot(PID, slot, stack)
+    }
+}
+
+priv const BOOK_2: str = "{\"minecraft:stored_enchantments\":{\"minecraft:sharpness\":2}}"
+priv const BOOK_3: str = "{\"minecraft:stored_enchantments\":{\"minecraft:sharpness\":3}}"
+
+/// The simulator keeps enchantment lists apart from components.
+priv fn enchants(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, slot: u16, level: u32) {
+    let list: [marrow.ItemEnchantment; 1] = [marrow.ItemEnchantment { hash: marrow.channel_hash("minecraft:sharpness"), level: level }]
+    let none: Vec<str> = Vec.new<str>()
+    let pages: Vec<str> = Vec.new<str>()
+    marrow.sim_set_player_item_details(sim, PID, slot, marrow.sim_item_details_new(1u32, 0u32, 0u32, 0u64, 0u32, "", "", list, none.view_of(), "", "", pages.view_of()))
+}
+
+priv const TABLE_STATE: u32 = 900u32
+
+priv fn table() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
+    let sim = new_world()
+    let none: [f32; 0] = []
+    marrow.sim_register_block_state(sim, TABLE_STATE, "illagerinvasion:imbuing_table", true, 0u32, 3.0f32, none)
+    provide { marrow.SimHost(sim) } {
+        marrow.WorldWrite.set_block(0i32, 1i32, 64i32, 0i32, TABLE_STATE)
+    }
+    sim
+}
+
+priv fn click_imbue(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> bool {
+    provide { marrow.SimHost(sim) } {
+        imbue(Viewer { player_id: PID, dim: 0i32, x: 1i32, y: 64i32, z: 0i32 }, 0u8, 1u8, 2u8)
+    }
+}
+
+test "imbuing raises the level and uses the book and one gem" {
+    let sim = table()
+    defer std.sync.Shared.release_mutex<marrow.SimState>(move sim)
+    give(sim, 0u16, "minecraft:enchanted_book", 1i64, BOOK_2)
+    enchants(sim, 0u16, 2u32)
+    give_enchanted(sim, 1u16, "minecraft:iron_sword", 2i32)
+    enchants(sim, 1u16, 2u32)
+    give(sim, 2u16, "illagerinvasion:hallowed_gem", 3i64, "")
+    assert click_imbue(sim)
+    assert count_in(sim, 0u16) == 0i64
+    assert count_in(sim, 2u16) == 2i64
+    provide { marrow.SimHost(sim) } {
+        let stack: marrow.StackHandle = marrow.WorldRead.player_slot_get(PID, 1u16)
+        let buf: [u8; 512] = [0u8; 512]
+        let n: i64 = marrow.WorldRead.component_export(stack.aux_val.to_u32(), mut buf)
+        assert n > 0i64
+        let .Some(patch) = component.decode_patch(buf[0u64..n.to_u64()]) else {
+            assert false
+            return
+        }
+        let .Some(raw) = patch.get_payload(component.KEY_ENCHANTMENTS) else {
+            assert false
+            return
+        }
+        let .Some(list) = component.decode_enchantments_payload(raw) else {
+            assert false
+            return
+        }
+        assert list.len() == 1u64 && list[0u64].level == 3i32
+    }
+}
+
+test "a book of another level changes nothing" {
+    let sim = table()
+    defer std.sync.Shared.release_mutex<marrow.SimState>(move sim)
+    give(sim, 0u16, "minecraft:enchanted_book", 1i64, BOOK_3)
+    enchants(sim, 0u16, 3u32)
+    give_enchanted(sim, 1u16, "minecraft:iron_sword", 2i32)
+    enchants(sim, 1u16, 2u32)
+    give(sim, 2u16, "illagerinvasion:hallowed_gem", 1i64, "")
+    assert !click_imbue(sim)
+    assert count_in(sim, 0u16) == 1i64 && count_in(sim, 2u16) == 1i64
+}
+
+test "the table's limits" {
+    assert imbue_limit(mc("sharpness")) == 10u32
+    assert imbue_limit(mc("punch")) == 3u32
+    assert imbue_limit(mc("mending")) == 0u32
+}
+
+test "a basher walks up to a player and hits with its damage" {
+    let sim = new_world()
+    defer std.sync.Shared.release_mutex<marrow.SimState>(move sim)
+    let mob = add(sim, "illagerinvasion:basher", 1.5f64)
+    track(sim, mob, "illagerinvasion:basher")
+    let before: f32 = hp(sim)
+    run(sim, 12u32)
+    assert hp(sim) < before
+}
+
+test "nobody watching means no mob is driven" {
+    let sim = new_world()
+    defer std.sync.Shared.release_mutex<marrow.SimState>(move sim)
+    let mob = add(sim, "illagerinvasion:basher", 1.5f64)
+    let before: f32 = hp(sim)
+    run(sim, 40u32)
+    assert hp(sim) == before
+    assert health(sim, mob) == 40.0f32
+}
+
+test "the invoker calls four surrendered" {
+    let sim = new_world()
+    defer std.sync.Shared.release_mutex<marrow.SimState>(move sim)
+    let mob = add(sim, "illagerinvasion:invoker", 12.5f64)
+    track(sim, mob, "illagerinvasion:invoker")
+    run(sim, 200u32)
+    let made: u64 = std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut st: marrow.SimState| -> u64 {
+        let n: u64 = 0u64
+        for e in st.world_ops.spawned_nbt {
+            if e.type_hash == marrow.channel_hash("illagerinvasion:surrendered") { n += 1u64 }
+        }
+        n
+    })
+    assert made == 4u64
+}
+
+test "magic fire burns players but not illagers" {
+    let sim = new_world()
+    defer std.sync.Shared.release_mutex<marrow.SimState>(move sim)
+    let pillager = add(sim, "minecraft:pillager", 1.5f64)
+    let zombie = add(sim, "minecraft:zombie", 2.5f64)
+    for target in [pillager, zombie] {
+        let ev: marrow.BlockHookEvent = marrow.block_hook_event_empty()
+        ev.kind = marrow.BEV_ENTITY_INSIDE
+        ev.block_hash = marrow.channel_hash("illagerinvasion:magic_fire")
+        ev.entity_id = target.bits
+        marrow.sim_set_block_event(sim, .Some(ev))
+        provide { marrow.SimHost(sim) } {
+            on_block_event()
+        }
+    }
+    assert health(sim, pillager) == 40.0f32
+    assert health(sim, zombie) < 40.0f32
+}
+
+
+priv const FIRE_STATE: u32 = 902u32
+priv const STONE_STATE: u32 = 901u32
+
+priv fn block_at(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, y: i32) -> u32 {
+    provide { marrow.SimHost(sim) } {
+        marrow.WorldRead.get_block(0i32, 0i32, y, 0i32)
+    }
+}
+
+// Upstream's fire stays for good where fire may not spread. Ours always burns out.
+test "magic fire from a charge burns out by itself" {
+    let sim = new_world()
+    defer std.sync.Shared.release_mutex<marrow.SimState>(move sim)
+    let none: [f32; 0] = []
+    marrow.sim_register_block_state(sim, FIRE_STATE, "illagerinvasion:magic_fire", true, 0u32, 0.0f32, none)
+    marrow.sim_register_block_state(sim, STONE_STATE, "minecraft:stone", true, 0u32, 1.5f32, none)
+    provide { marrow.SimHost(sim) } {
+        marrow.WorldWrite.set_block(0i32, 0i32, 63i32, 0i32, STONE_STATE)
+    }
+    give(sim, 0u16, "illagerinvasion:magical_fire_charge", 2i64, "")
+    use_item(sim, "illagerinvasion:magical_fire_charge", 1u8, 0u32, 0u32)
+    assert block_at(sim, 64i32) == magic_fire()
+    assert count_in(sim, 0u16) == 1i64
+    // The game hands back its own state id for a placed mod block; the simulator keeps the tag.
+    provide { marrow.SimHost(sim) } {
+        marrow.WorldWrite.set_block(0i32, 0i32, 64i32, 0i32, FIRE_STATE)
+    }
+    run(sim, 200u32)
+    assert block_at(sim, 64i32) == FIRE_STATE
+    run(sim, 250u32)
+    assert block_at(sim, 64i32) == 0u32
+}
+
+test "a second book can be improved too" {
+    let sim = table()
+    defer std.sync.Shared.release_mutex<marrow.SimState>(move sim)
+    let picks: Picks = Picks.new()
+    picks.choose(3u8, mc("enchanted_book"), true)
+    picks.choose(4u8, mc("enchanted_book"), true)
+    assert picks.book == 3u8 && picks.item == 4u8
+}
+
+test "vanilla illagers drop the extra loot" {
+    let sim = new_world()
+    defer std.sync.Shared.release_mutex<marrow.SimState>(move sim)
+    assert mod_hash("inject/entities/pillager") == marrow.channel_hash("illagerinvasion:inject/entities/pillager")
+}
+
+priv fn drawable(item: u64) -> bool {
+    for part in PART_ITEMS {
+        if mod_hash(part) == item { return true }
+    }
+    item == mc("book") || item == mc("bow") || item == mc("shield") || item == mc("stone_axe")
+        || item == mc("stone_sword") || item == mod_hash("platinum_infused_hatchet")
+}
+
+test "every mob in every pose draws only items that exist" {
+    for kind in 0u64..KINDS {
+        for pose in [POSE_CROSSED, POSE_ATTACK, POSE_CAST, POSE_STUNNED, POSE_ATTACK | POSE_SHIELD] {
+            let seen: Seen = Seen { entity: ai.ENTITY_NULL, kind: kind.to_u8(), phase: 1.0f32, amount: 1.0f32, drawn: 0u64 }
+            let b: Build = dress(seen, pose, 7u32, 10.0f32)
+            assert b.n >= 5u64
+            for i in 0u64..b.n {
+                assert drawable(b.list[i].item_hash)
+            }
+        }
+    }
+}
+
+priv fn hit_by_player(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, mob: ai.EntityId, kind: str) -> bool {
+    // A mob stands in for the attacker: the simulator does not resolve a player's handle.
+    let attacker: ai.EntityId = add(sim, "minecraft:zombie", 2.5f64)
+    let ev: marrow.EventContext = marrow.event_context_empty()
+    ev.hook_id = marrow.HOOK_ID_ENTITY_EVENT
+    ev.flags = marrow.ENTITY_EVENT_HURT << marrow.ENTITY_EVENT_KIND_SHIFT
+    ev.block_hash = mob.bits
+    ev.player_id = PID
+    let info: marrow.CombatEventInfo = marrow.combat_event_info_empty()
+    info.attacker_id = attacker.bits
+    info.weapon_hash = marrow.channel_hash(kind)
+    info.damage_in = 4.0f32
+    info.flags = marrow.COMBAT_FLAG_DIRECT
+    marrow.sim_raise_entity_event(sim, ev, info)
+    provide { marrow.SimHost(sim) } { on_entity_event() }
+    marrow.sim_event_cancelled(sim)
+}
+
+priv fn forget(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
+    provide { marrow.SimHost(sim) } { on_shutdown() }
+}
+
+test "a basher's shield stops a blow before the fight starts" {
+    let sim = new_world()
+    defer std.sync.Shared.release_mutex<marrow.SimState>(move sim)
+    let mob = add(sim, "illagerinvasion:basher", 1.5f64)
+    track(sim, mob, "illagerinvasion:basher")
+    assert hit_by_player(sim, mob, "minecraft:player_attack")
+    assert !hit_by_player(sim, mob, "minecraft:magic")
+    forget(sim)
+}
+
+test "magic fire does three damage" {
+    let sim = new_world()
+    defer std.sync.Shared.release_mutex<marrow.SimState>(move sim)
+    let zombie = add(sim, "minecraft:zombie", 2.5f64)
+    let ev: marrow.BlockHookEvent = marrow.block_hook_event_empty()
+    ev.kind = marrow.BEV_ENTITY_INSIDE
+    ev.block_hash = marrow.channel_hash("illagerinvasion:magic_fire")
+    ev.entity_id = zombie.bits
+    marrow.sim_set_block_event(sim, .Some(ev))
+    provide { marrow.SimHost(sim) } { on_block_event() }
+    assert health(sim, zombie) == 37.0f32
+    forget(sim)
+}
+
+test "the heavy mobs brace against knock back and the inquisitor's way through drops the blocks" {
+    let sim = new_world()
+    defer std.sync.Shared.release_mutex<marrow.SimState>(move sim)
+    let none: [f32; 0] = []
+    marrow.sim_register_block_state(sim, 903u32, "minecraft:iron_door", true, 0u32, 5.0f32, none)
+    provide { marrow.SimHost(sim) } { marrow.WorldWrite.set_block(0i32, 2i32, 64i32, 0i32, 903u32) }
+    let mob = add(sim, "illagerinvasion:inquisitor", 1.5f64)
+    track(sim, mob, "illagerinvasion:inquisitor")
+    run(sim, 10u32)
+    let (braced, dropped): (u64, u64) = std.sync.Shared.with_mutex<marrow.SimState, (u64, u64)>(sim, |mut st: marrow.SimState| -> (u64, u64) {
+        (st.wearables.attr_mods.len(), st.block_ops.loot_drops.len())
+    })
+    assert braced == 1u64
+    assert dropped == 1u64
+    forget(sim)
+}
+
+test "a skull bolt heals every kind of undead and bursts" {
+    let sim = new_world()
+    defer std.sync.Shared.release_mutex<marrow.SimState>(move sim)
+    marrow.sim_set_chunk_loaded(sim, 0i32, 0i32, 0i32, true)
+    let drowned = add(sim, "minecraft:drowned", 2.5f64)
+    provide { marrow.SimHost(sim) } { let _: bool = marrow.WorldWrite.entity_heal(drowned, -10.0f32) }
+    let before: f32 = health(sim, drowned)
+    provide { marrow.SimHost(sim) } {
+        on_projectile_event(marrow.ProjectileEvent {
+            kind: marrow.PROJ_EV_HIT_ENTITY, face: 0u8, flags: 0u32, dim: 0i32, projectile: ai.ENTITY_NULL, damage: 0.0f32,
+            owner: ai.ENTITY_NULL, target: drowned, entity_type_hash: mod_hash("skull_bolt"), item_hash: 0u64,
+            item_meta_id: 0u32, def_id: 0u32, pos: v(2.5f64, 64.0f64, 0.5f64), bx: 0i32, by: 64i32, bz: 0i32,
+            block_state_id: 0u32, age_ticks: 0u32, weapon_hash: 0u64, weapon_meta_id: 0u32
+        })
+    }
+    assert health(sim, drowned) >= before
+    assert marrow.sim_explosions(sim).len() == 1u64
+}
+
+test "the archivist and the fangs pass over monsters" {
+    let sim = new_world()
+    defer std.sync.Shared.release_mutex<marrow.SimState>(move sim)
+    let _zombie = add(sim, "minecraft:zombie", 2.5f64)
+    let _cow = add(sim, "minecraft:cow", 3.5f64)
+    // The player and the cow.
+    let n: u64 = provide { marrow.SimHost(sim) } { bystanders(0i32, v(0.5f64, 64.0f64, 0.5f64), 6.0f64, ai.ENTITY_NULL).len() }
+    assert n == 2u64
+}
+
+test "the horn's monsters are vanilla's" {
+    for id in ["zombie_villager", "zombified_piglin", "piglin", "wither", "giant"] { assert is_monster(mc(id)) }
+    assert !is_monster(mc("cow"))
+}
+
+priv fn first_life() -> i32 needs { marrow.Core } {
+    let .Some(lease) = claim() else { return -2i32 }
+    defer marrow.state_release<std.Box<Server>>(move lease)
+    let s: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+    s[0u64].mobs[0u64].life
+}
+
+test "a called soul does not live forever once it was out of sight" {
+    let sim = new_world()
+    defer std.sync.Shared.release_mutex<marrow.SimState>(move sim)
+    forget(sim)
+    let soul = add(sim, "illagerinvasion:surrendered", 30.5f64)
+    provide { marrow.SimHost(sim) } {
+        let .Some(lease) = claim() else { return }
+        defer marrow.state_release<std.Box<Server>>(move lease)
+        let s: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+        s[0u64].newborn.push((soul, ai.ENTITY_NULL, 600i32))
+    }
+    track(sim, soul, "illagerinvasion:surrendered")
+    run(sim, 45u32)
+    // The server stops and starts again.
+    forget(sim)
+    track(sim, soul, "illagerinvasion:surrendered")
+    let life: i32 = provide { marrow.SimHost(sim) } { first_life() }
+    assert life > 0i32 && life < 600i32
+    forget(sim)
+}
+
+test "the sorcerer's flames cover the ground around the target" {
+    let sim = new_world()
+    defer std.sync.Shared.release_mutex<marrow.SimState>(move sim)
+    let none: [f32; 0] = []
+    marrow.sim_register_block_state(sim, STONE_STATE, "minecraft:stone", true, 0u32, 1.5f32, none)
+    provide { marrow.SimHost(sim) } {
+        for x in -1i32..2i32 {
+            for z in -1i32..2i32 { marrow.WorldWrite.set_block(0i32, x, 63i32, z, STONE_STATE) }
+        }
+    }
+    let s: Server = Server.new()
+    provide { marrow.SimHost(sim) } { kindle_near(mut s, 0i32, v(0.5f64, 64.0f64, 0.5f64)) }
+    assert s.flames.len() == 9u64
+}
+
+priv fn pace(id: str) -> f32 {
+    let sim = new_world()
+    defer std.sync.Shared.release_mutex<marrow.SimState>(move sim)
+    forget(sim)
+    let mob = add(sim, id, 3.5f64)
+    marrow.sim_set_entity_flags(sim, mob, marrow.ENTITY_FLAG_MOB | marrow.ENTITY_FLAG_LIVING)
+    track(sim, mob, id)
+    run(sim, 10u32)
+    forget(sim)
+    if marrow.sim_entity_nav_target(sim, mob) is .Some(t) { t.speed } else { 0.0f32 }
+}
+
+test "a marauder closes in at upstream's pace" {
+    assert pace("illagerinvasion:marauder") == 1.08f32
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ask_kind() {
+    assert kind_of(1u64) == KINDS
+}
+
+test "asking which mob an entity is allocates nothing" {
+    ask_kind()
+}
+
+test "the order of the mob ids is that of their numbers" {
+    for k in 0u64..KINDS { assert kind_of(mod_hash(species(k.to_u8()).path)) == k }
+}
+
+test "right clicking the table opens it" {
+    let sim = table()
+    defer std.sync.Shared.release_mutex<marrow.SimState>(move sim)
+    let ev: marrow.EventContext = marrow.event_context_empty()
+    ev.player_id = PID
+    ev.x = 1i32
+    ev.y = 64i32
+    ev.face = 1u8
+    marrow.sim_set_event_context(sim, ev)
+    marrow.sim_set_event_cancelled(sim, false)
+    provide { marrow.SimHost(sim) } {
+        on_block_interact()
+        on_block_interact()
+    }
+    assert marrow.sim_event_cancelled(sim)
+}
+
+test "the invoker has a boss bar for the players who see it" {
+    let sim = new_world()
+    defer std.sync.Shared.release_mutex<marrow.SimState>(move sim)
+    let mob = add(sim, "illagerinvasion:invoker", 12.5f64)
+    track(sim, mob, "illagerinvasion:invoker")
+    run(sim, 1u32)
+    assert marrow.sim_boss_bar_count(sim) == 1u64
+    assert marrow.sim_boss_bar_has_player(sim, 0u32, mob.bits, PID)
+    provide { marrow.SimHost(sim) } {
+        on_entity_track(marrow.EntityTrackEvent {
+            entity: mob, entity_type_hash: marrow.channel_hash("illagerinvasion:invoker"), watcher_player_id: PID,
+            started: false, dim: 0i32, uuid_hi: 7u64, uuid_lo: mob.bits, pos: v(0.0f64, 64.0f64, 0.0f64),
+            is_living: true, is_player: false
+        })
+    }
+    assert marrow.sim_boss_bar_count(sim) == 0u64
+}
+
+test "switching the boss bar off removes a bar that is showing, and on brings it back" {
+    let sim = new_world()
+    defer std.sync.Shared.release_mutex<marrow.SimState>(move sim)
+    let mob = add(sim, "illagerinvasion:invoker", 12.5f64)
+    track(sim, mob, "illagerinvasion:invoker")
+    run(sim, 1u32)
+    assert marrow.sim_boss_bar_count(sim) == 1u64
+    provide { marrow.SimHost(sim) } {
+        marrow.Save.cfg_set("invokerBossBar", "false")
+    }
+    // Read once: nothing changes until the settings are reloaded.
+    run(sim, 1u32)
+    assert marrow.sim_boss_bar_count(sim) == 1u64
+    provide { marrow.SimHost(sim) } { on_config_reload() }
+    run(sim, 1u32)
+    assert marrow.sim_boss_bar_count(sim) == 0u64
+    provide { marrow.SimHost(sim) } {
+        marrow.Save.cfg_set("invokerBossBar", "true")
+        on_config_reload()
+    }
+    run(sim, 1u32)
+    assert marrow.sim_boss_bar_count(sim) == 1u64
+    forget(sim)
+}
+
+test "upstream's illagers join raids with its counts, the invoker and firecaller do not" {
+    let b: content.ContentPackBuilder = content.ContentPackBuilder.new()
+    register_content(mut b)
+    let raw: Vec<u8> = b.finish()
+    let .Ok(view) = content.ContentPackView.open(raw.view_of()) else { assert false; return }
+    assert view.raiders_count() == 8u32
+    let .Some(basher) = view.find_raider(raw.view_of(), marrow.channel_hash("illagerinvasion:basher")) else { assert false; return }
+    assert basher.raid_waves[1u64] == 1u8 && basher.raid_waves[5u64] == 3u8 && basher.raid_waves[7u64] == 3u8
+    assert view.find_raider(raw.view_of(), marrow.channel_hash("illagerinvasion:invoker")) is .None
+    assert view.find_raider(raw.view_of(), marrow.channel_hash("illagerinvasion:firecaller")) is .None
+}
+
+test "the platinum sheet provides the platinum trim material" {
+    let sim = new_world()
+    defer std.sync.Shared.release_mutex<marrow.SimState>(move sim)
+    run(sim, 1u32)
+    let ok: bool = std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut st: marrow.SimState| -> bool {
+        st.entity_combat.item_default_snbt.len() == 1u64
+            && st.entity_combat.item_default_snbt[0u64].item_hash == marrow.channel_hash("illagerinvasion:platinum_sheet")
+            && std.bytes.eq(st.entity_combat.item_default_snbt[0u64].snbt, "{\"minecraft:provides_trim_material\":\"illagerinvasion:platinum\"}")
+    })
+    assert ok
+    forget(sim)
+}

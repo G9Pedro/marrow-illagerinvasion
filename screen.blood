@@ -1,0 +1,188 @@
+namespace illagerinvasion
+
+// The imbuing screen: the game's panel and slots with upstream's arrows and scroll on top. A click on an inventory item puts it in the slot it
+// belongs to, a click on a filled slot takes it out, a click on the result imbues.
+
+priv const WHITE: u32 = 0xFFFF_FFFFu32
+priv const TEXT: u32 = 0x4040_40FFu32
+
+/// The chosen inventory slot of the book, the item and the gem.
+pub struct Picks {
+    /// Enchanted book.
+    pub book: u8
+    /// Item to improve.
+    pub item: u8
+    /// Hallowed gem.
+    pub gem: u8
+    /// Whether the screen was drawn since it opened.
+    pub open: bool
+}
+
+/// Nothing chosen.
+pub fn Picks.new() -> Picks {
+    Picks { book: NO_SLOT, item: NO_SLOT, gem: NO_SLOT, open: false }
+}
+
+/// Puts the inventory slot `slot`, holding item `item_hash`, where it belongs.
+pub fn Picks.choose(mut p: Picks, slot: u8, item_hash: u64, enchanted_item: bool) {
+    if item_hash == mc("enchanted_book") {
+        // A second book is the one to improve.
+        if p.book != NO_SLOT && p.book != slot { p.item = slot } else { p.book = slot }
+    } else if item_hash == mod_hash("hallowed_gem") {
+        p.gem = slot
+    } else if enchanted_item {
+        p.item = slot
+    }
+}
+
+priv fn translated(key: str, fallback: str) -> str needs { marrow.Assets } {
+    let buf: [u8; 128] = [0u8; 128]
+    let n: u64 = marrow.Assets.localize(marrow.channel_hash(key), mut buf).to_u64()
+    if n == 0u64 || n > 128u64 { return fallback.clone() }
+    std.text.from_utf8_lossy(buf[0u64..n])
+}
+
+/// What upstream says about a state, empty when it says nothing.
+pub fn imbue_message(state: u8) -> (str, str) {
+    match state {
+        1u8 => ("container.imbue.enchantedBookMissing", "item.minecraft.enchanted_book"),
+        3u8 => ("container.imbue.hallowedGemMissing", "item.illagerinvasion.hallowed_gem"),
+        4u8 => ("container.imbue.tooManyEnchantments", ""),
+        5u8 => ("container.imbue.invalidEnchantment", ""),
+        6u8 => ("container.imbue.enchantmentsNotMatching", ""),
+        7u8 => ("container.imbue.levelsNotEqual", ""),
+        _ => ("", ""),
+    }
+}
+
+priv fn background(u: f32, v: f32, w: f32, h: f32, x: f32, y: f32) needs { marrow.Ui } {
+    let texture: u64 = marrow.channel_hash("$NS:container/imbuing_table")
+    let _: bool = marrow.Ui.sprite(texture, marrow.rect(u, v, w, h), marrow.rect(x, y, w, h), WHITE)
+}
+
+/// Draws Minecraft's grey panel, its four pixel border kept at the edges.
+priv fn panel(x: f32, y: f32, w: f32, h: f32) needs { marrow.Ui } {
+    let texture: u64 = marrow.channel_hash("minecraft:recipe_book/overlay_recipe")
+    let src: [f32; 3] = [0.0f32, 4.0f32, 28.0f32]
+    let size: [f32; 3] = [4.0f32, 24.0f32, 4.0f32]
+    let left: [f32; 3] = [x, x + 4.0f32, x + w - 4.0f32]
+    let top: [f32; 3] = [y, y + 4.0f32, y + h - 4.0f32]
+    let wide: [f32; 3] = [4.0f32, w - 8.0f32, 4.0f32]
+    let high: [f32; 3] = [4.0f32, h - 8.0f32, 4.0f32]
+    for row in 0u64..3u64 {
+        for col in 0u64..3u64 {
+            let _: bool = marrow.Ui.sprite(
+                texture, marrow.rect(src[col], src[row], size[col], size[row]),
+                marrow.rect(left[col], top[row], wide[col], high[row]), WHITE,
+            )
+        }
+    }
+}
+
+/// Draws Minecraft's slot around the item at (`x`, `y`).
+priv fn frame(x: f32, y: f32) needs { marrow.Ui } {
+    let _: bool = marrow.Ui.sprite(
+        marrow.channel_hash("minecraft:container/slot"), marrow.rect(0.0f32, 0.0f32, 18.0f32, 18.0f32),
+        marrow.rect(x - 1.0f32, y - 1.0f32, 18.0f32, 18.0f32), WHITE,
+    )
+}
+
+/// Draws the stack of an inventory slot. `true` when it was clicked.
+priv fn cell(id: str, slot: u8, x: f32, y: f32, marked: bool) -> bool needs { marrow.Ui, marrow.Input, marrow.WorldRead } {
+    let r: marrow.Rect = marrow.rect(x, y, 16.0f32, 16.0f32)
+    frame(x, y)
+    if marked {
+        marrow.Ui.surface(r, marrow.SurfaceStyle {
+            mode: marrow.SURF_SOLID_RECT, rgba0: 0x55AA_55AAu32, rgba1: 0x55AA_55AAu32,
+            radius_px: 0u8, border_half_px: 0u8, uv: (0u16, 0u16, 0u16, 0u16), aux: (0u8, 0u8, 0u8, 0u8), flags: 0u8,
+        })
+    }
+    let stack: marrow.StackHandle = held(marrow.LOCAL_PLAYER_ID, slot)
+    let hit: marrow.Interaction = marrow.Ui.sense(id, marrow.UiRole.Panel, "", r)
+    if stack.amount > 0i64 {
+        let view: marrow.ItemView = marrow.item_view_empty()
+        view.key = marrow.stack_handle_icon_key(stack)
+        view.nbt_hash = stack.aux_val
+        view.count = stack.amount.to_u32()
+        view.count_i64 = stack.amount
+        marrow.Ui.item(id, view, r)
+        if hit.hovered {
+            let (mx, my): (f32, f32) = marrow.Input.mouse_pos()
+            let meta: u32 = (stack.aux_val & 0xFFFF_FFFFu64).to_u32()
+            let _: bool = marrow.Ui.tooltip_show_item(stack.key.bits, meta, stack.amount.to_u32(), mx.to_i32(), my.to_i32())
+        }
+    }
+    hit.clicked
+}
+
+/// Draws the screen.
+pub fn draw_imbue(mut p: Picks) needs { marrow.Ui, marrow.Input, marrow.Net, marrow.WorldRead, marrow.Assets } {
+    let (vw, vh): (f32, f32) = marrow.Ui.viewport()
+    let gx: f32 = std.f32.floor((vw - 176.0f32) * 0.5f32)
+    let gy: f32 = std.f32.floor((vh - 166.0f32) * 0.5f32)
+    marrow.Ui.capture_mouse()
+    panel(gx, gy, 176.0f32, 166.0f32)
+    background(0.0f32, 0.0f32, 176.0f32, 166.0f32, gx, gy)
+    marrow.Ui.glyph_run("$NS.title", translated("container.imbue", "Imbue"), gx + 8.0f32, gy + 4.0f32, 0u8, 1.0f32, TEXT, 0u8)
+
+    let state: u8 = imbue_check(marrow.LOCAL_PLAYER_ID, p.book, p.item, p.gem)
+    if cell("$NS.book", p.book, gx + 26.0f32, gy + 54.0f32, false) { p.book = NO_SLOT }
+    if cell("$NS.item", p.item, gx + 80.0f32, gy + 54.0f32, false) { p.item = NO_SLOT }
+    if cell("$NS.gem", p.gem, gx + 134.0f32, gy + 54.0f32, false) { p.gem = NO_SLOT }
+    let slot_icon: marrow.Rect = marrow.rect(0.0f32, 0.0f32, 16.0f32, 16.0f32)
+    if p.book == NO_SLOT {
+        let _: bool = marrow.Ui.sprite(
+            marrow.channel_hash("$NS:container/slot/book"), slot_icon,
+            marrow.rect(gx + 26.0f32, gy + 54.0f32, 16.0f32, 16.0f32), WHITE,
+        )
+    }
+    if p.gem == NO_SLOT {
+        let _: bool = marrow.Ui.sprite(
+            marrow.channel_hash("$NS:container/slot/ruby"), slot_icon,
+            marrow.rect(gx + 134.0f32, gy + 54.0f32, 16.0f32, 16.0f32), WHITE,
+        )
+    }
+
+    let output: marrow.Rect = marrow.rect(gx + 80.0f32, gy + 14.0f32, 16.0f32, 16.0f32)
+    frame(gx + 80.0f32, gy + 14.0f32)
+    let take: marrow.Interaction = marrow.Ui.sense("$NS.output", marrow.UiRole.Panel, "", output)
+    if state == IMBUE_OK {
+        // The result has the item's look: the level shows in its tooltip after the click.
+        let stack: marrow.StackHandle = held(marrow.LOCAL_PLAYER_ID, p.item)
+        let view: marrow.ItemView = marrow.item_view_empty()
+        view.key = marrow.stack_handle_icon_key(stack)
+        view.nbt_hash = stack.aux_val
+        view.count = 1u32
+        view.count_i64 = 1i64
+        view.glint = true
+        marrow.Ui.item("$NS.output", view, output)
+        if take.clicked {
+            let packet: [u8; 3] = [p.book, p.item, p.gem]
+            let _: bool = marrow.Net.send_server(channel(), packet)
+            p.book = NO_SLOT
+            p.item = NO_SLOT
+            p.gem = NO_SLOT
+        }
+    } else {
+        let (key, argument): (str, str) = imbue_message(state)
+        if !key.is_empty() {
+            background(176.0f32, 0.0f32, 28.0f32, 20.0f32, gx + 74.0f32, gy + 32.0f32)
+            let text: str = translated(key, key)
+            let message: str = if argument.is_empty() { text } else { text.replace("%s", translated(argument, argument)) }
+            marrow.Ui.glyph_run("$NS.why", message, gx + 8.0f32, gy - 12.0f32, 0u8, 1.0f32, WHITE, 0u8)
+        }
+    }
+
+    for slot in 0u8..36u8 {
+        let col: f32 = (slot % 9u8).to_f32()
+        // The hotbar is the bottom row.
+        let y: f32 = if slot < 9u8 { 142.0f32 } else { 84.0f32 + (slot / 9u8 - 1u8).to_f32() * 18.0f32 }
+        let marked: bool = slot == p.book || slot == p.item || slot == p.gem
+        if cell("$NS.inv.$slot", slot, gx + 8.0f32 + col * 18.0f32, gy + y, marked) {
+            let stack: marrow.StackHandle = held(marrow.LOCAL_PLAYER_ID, slot)
+            if stack.amount > 0i64 {
+                p.choose(slot, stack.key.bits, !enchantments_in(marrow.LOCAL_PLAYER_ID, slot).is_empty())
+            }
+        }
+    }
+}

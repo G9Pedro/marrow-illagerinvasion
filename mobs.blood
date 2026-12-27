@@ -1,0 +1,920 @@
+namespace illagerinvasion
+
+// The mobs on the server. A Marrow mob has no goals of its own, so this drives the mobs that a player
+// tracks: targets, walking, attacks, shields. Nothing runs for mobs nobody sees.
+
+/// How often a mob looks for a new target and a new path.
+pub const THINK_TICKS: u32 = 10u32
+/// Mob flag: the invoker's or necromancer's shield is up.
+pub const F_SHIELDED: u8 = 1u8
+/// Mob flag: the basher's or inquisitor's shield is broken.
+pub const F_BROKEN: u8 = 2u8
+/// Mob flag: fighting.
+pub const F_AGGRESSIVE: u8 = 4u8
+
+/// What a client needs to draw a mob: standing with crossed arms.
+pub const POSE_CROSSED: u8 = 0u8
+/// Arms hanging, one raised to strike.
+pub const POSE_ATTACK: u8 = 1u8
+/// Both arms raised.
+pub const POSE_CAST: u8 = 2u8
+/// Head shaking.
+pub const POSE_STUNNED: u8 = 3u8
+/// Pose bit: the shield is in its hand.
+pub const POSE_SHIELD: u8 = 16u8
+/// Pose bit: the glow of a shielded invoker or necromancer.
+pub const POSE_GLOW: u8 = 32u8
+
+priv const ILLAGERS: [str; 7] = ["pillager", "vindicator", "evoker", "illusioner", "ravager", "witch", "vex"]
+priv const UNDEAD: [str; 16] = [
+    "zombie", "skeleton", "husk", "drowned", "stray", "zombie_villager", "bogged", "wither_skeleton",
+    "zombified_piglin", "phantom", "zoglin", "skeleton_horse", "zombie_horse", "parched", "wither", "camel_husk"
+]
+
+/// One mob that at least one player sees.
+pub struct Mob {
+    /// The mob.
+    pub entity: ai.EntityId
+    /// Its kind.
+    pub kind: u8
+    /// Its dimension.
+    pub dim: i32
+    /// Players who see it.
+    pub watchers: Vec<u32>
+    /// Whom it fights.
+    pub target: ai.EntityId
+    /// Ticks until each of its spells is ready, in the order of `spells_of`.
+    pub ready: [i32; 5]
+    /// The running spell, or `0`.
+    pub spell: u8
+    /// Ticks until the running spell takes effect.
+    pub warm: i32
+    /// Ticks until the running spell ends.
+    pub cast: i32
+    /// Ticks until the next hit or shot.
+    pub attack: i32
+    /// Ticks the mob stays stunned.
+    pub stun: i32
+    /// Hits its shield took.
+    pub blocked: u8
+    /// `F_*` bits.
+    pub flags: u8
+    /// Ticks it has been tracked.
+    pub age: u32
+    /// Times a necromancer called the dead.
+    pub summons: u8
+    /// The invoker a surrendered serves.
+    pub owner: ai.EntityId
+    /// Ticks a summoned surrendered has left, `-1` for no limit.
+    pub life: i32
+    /// Ticks until the alchemist's next potion.
+    pub potion: i32
+    /// The pose the watchers were last told.
+    pub sent: u8
+}
+
+/// A patch of magic fire that burns out.
+@derive(Copy)
+pub struct Flame {
+    /// Dimension.
+    pub dim: i32
+    /// X.
+    pub x: i32
+    /// Y.
+    pub y: i32
+    /// Z.
+    pub z: i32
+    /// Ticks left.
+    pub left: i32
+}
+
+/// Everything the server keeps.
+pub struct Server {
+    /// Mobs in sight of someone.
+    pub mobs: Vec<Mob>
+    /// Magic fire placed this session.
+    pub flames: Vec<Flame>
+    /// Mixed into every random draw.
+    pub seed: u64
+    /// Draws made.
+    pub draws: u64
+    /// Projectiles of spells, with the ticks they have left.
+    pub shots: Vec<(ai.EntityId, i32)>
+    /// Surrendered just called: the soul, its invoker and its ticks to live.
+    pub newborn: Vec<(ai.EntityId, ai.EntityId, i32)>
+    /// Who has an imbuing table open.
+    pub viewers: Vec<Viewer>
+    /// The boss bar option, `.None` until it was read.
+    pub boss_bars: Option<bool>
+    /// Ticks since this state was made.
+    pub ticks: u64
+}
+
+/// An empty state.
+pub fn Server.new() -> Server {
+    Server {
+        mobs: Vec.new<Mob>()
+        flames: Vec.new<Flame>()
+        seed: 0x1151_A6E5u64
+        draws: 0u64
+        shots: Vec.new<(ai.EntityId, i32)>()
+        newborn: Vec.new<(ai.EntityId, ai.EntityId, i32)>()
+        viewers: Vec.new<Viewer>()
+        boss_bars: .None
+        ticks: 0u64
+    }
+}
+
+/// The server state of this session.
+pub fn claim() -> Option<marrow.StateLease<std.Box<Server>>> needs { marrow.Core } {
+    marrow.state_claim_server<std.Box<Server>>(|| std.Box.new<Server>(Server.new()))
+}
+
+/// A number in `0..n`.
+@overflow(wrap)
+pub fn Server.roll(mut s: Server, n: u64) -> u64 {
+    s.draws += 1u64
+    let z: u64 = s.seed + s.draws * 0x9E3779B97F4A7C15u64
+    z = (z ^ (z >> 30u64)) * 0xBF58476D1CE4E5B9u64
+    z = (z ^ (z >> 27u64)) * 0x94D049BB133111EBu64
+    (z ^ (z >> 31u64)) % n
+}
+
+/// A number in `-1.0..1.0`.
+pub fn Server.spread(mut s: Server) -> f64 {
+    (s.roll(2001u64).to_i64() - 1000i64).to_f64() / 1000.0f64
+}
+
+// ---------------------------------------------------------------------------
+// Small helpers
+// ---------------------------------------------------------------------------
+
+/// `xxh64` of a vanilla id.
+pub fn mc(id: str) -> u64 {
+    marrow.channel_hash("minecraft:$id")
+}
+
+/// The position `(x, y, z)`.
+pub fn at(x: f64, y: f64, z: f64) -> marrow.Vec3d {
+    marrow.Vec3d { x: x, y: y, z: z }
+}
+
+/// `p` raised by `dy`.
+pub fn up(p: marrow.Vec3d, dy: f64) -> marrow.Vec3d {
+    at(p.x, p.y + dy, p.z)
+}
+
+/// Squared distance.
+pub fn dist2(a: marrow.Vec3d, b: marrow.Vec3d) -> f64 {
+    let dx: f64 = a.x - b.x
+    let dy: f64 = a.y - b.y
+    let dz: f64 = a.z - b.z
+    dx * dx + dy * dy + dz * dz
+}
+
+/// Plays `id` (a full id) at `pos` with the hostile volume slider.
+pub fn sound(dim: i32, pos: marrow.Vec3d, id: str, volume: f32, pitch: f32) needs { marrow.WorldWrite } {
+    let flags: u16 = marrow.encode_client_sound_flags(marrow.SOUND_SOURCE_HOSTILE, false) ?? 0u16
+    let hash: u64 = marrow.channel_hash(id)
+    marrow.WorldWrite.play_sound(hash, 0u64, dim, pos, volume, pitch, flags)
+}
+
+/// Particles of `id` (a full id) around `pos`.
+pub fn puff(dim: i32, pos: marrow.Vec3d, id: str, count: u32, spread: f64, speed: f32) needs { marrow.WorldWrite } {
+    let _: bool = marrow.WorldWrite.spawn_particle(dim, marrow.channel_hash(id), pos, at(spread, spread, spread), speed, count, 0u64, 0u32)
+}
+
+/// Applies a vanilla effect.
+pub fn effect(on: ai.EntityId, id: str, ticks: i32, amplifier: u8) needs { marrow.WorldWrite } {
+    let _: bool = marrow.WorldWrite.entity_effect_ex(on.bits, mc(id), ticks, amplifier, marrow.EFFECT_APPLY_SHOW_PARTICLES | marrow.EFFECT_APPLY_SHOW_ICON)
+}
+
+priv fn hurt(target: ai.EntityId, kind: str, amount: f32, by: ai.EntityId) needs { marrow.WorldWrite } {
+    let _: marrow.DamageEvent = marrow.WorldWrite.apply_damage(target, mc(kind), amount, by)
+}
+
+/// Whether the world lets mobs change blocks.
+pub fn griefing(dim: i32) -> bool needs { marrow.WorldRead } {
+    marrow.WorldRead.game_rule_bool(dim, mc("mob_griefing")) ?? true
+}
+
+/// Whether `type_hash` is an illager or fights beside them.
+pub fn is_illager(type_hash: u64) -> bool {
+    let k: u64 = kind_of(type_hash)
+    if k < KINDS { return true }
+    for id in ILLAGERS {
+        if mc(id) == type_hash { return true }
+    }
+    false
+}
+
+/// Vanilla's `#undead`.
+pub fn is_undead(type_hash: u64) -> bool {
+    for id in UNDEAD {
+        if mc(id) == type_hash { return true }
+    }
+    false
+}
+
+/// The living things within `r` blocks of `pos`, without `but`.
+pub fn around(dim: i32, pos: marrow.Vec3d, r: f64, but: ai.EntityId) -> Vec<(ai.EntityId, marrow.EntityInfo)> needs { marrow.WorldRead } {
+    let found: [ai.EntityId; 64] = [ai.ENTITY_NULL; 64]
+    let n: u32 = marrow.WorldRead.entity_query_box(dim, at(pos.x - r, pos.y - r, pos.z - r), at(pos.x + r, pos.y + r, pos.z + r), mut found)
+    let out: Vec<(ai.EntityId, marrow.EntityInfo)> = Vec.new<(ai.EntityId, marrow.EntityInfo)>()
+    for i in 0..std.num.min(n.to_u64(), 64u64) {
+        if found[i].bits == but.bits { continue }
+        let .Some(info) = marrow.WorldRead.entity_get(found[i]) else { continue }
+        out.push((found[i], info))
+    }
+    out
+}
+
+/// Whether a player can be attacked: not in creative or spectator.
+pub fn fair_player(player_id: u32) -> bool needs { marrow.WorldRead } {
+    let .Some(v) = marrow.WorldRead.player_vitals(player_id) else { return false }
+    v.game_mode != marrow.GAME_MODE_CREATIVE && v.game_mode != marrow.GAME_MODE_SPECTATOR && v.health > 0.0f32
+}
+
+priv fn player_bits(bits: u64) -> Option<u32> needs { marrow.WorldRead } {
+    let ids: [u32; 64] = [0u32; 64]
+    let n: u32 = marrow.WorldRead.player_list(mut ids)
+    for i in 0..std.num.min(n.to_u64(), 64u64) {
+        if marrow.player_entity(ids[i]).bits == bits { return .Some(ids[i]) }
+    }
+    .None
+}
+
+priv fn sees(dim: i32, from: marrow.Vec3d, to: marrow.Vec3d) -> bool needs { marrow.WorldRead } {
+    let d: f64 = std.f64.sqrt(dist2(from, to))
+    if d < 1.0f64 { return true }
+    let dir: marrow.Vec3d = at((to.x - from.x) / d, (to.y - from.y) / d, (to.z - from.z) / d)
+    marrow.WorldRead.raycast(dim, from, dir, d.to_f32()) is .None
+}
+
+/// The nearest player, villager or golem the mob can see.
+priv fn find_target(m: Mob, pos: marrow.Vec3d, range: f64) -> ai.EntityId needs { marrow.WorldRead } {
+    let best: ai.EntityId = ai.ENTITY_NULL
+    let best_d: f64 = range * range
+    let eye: marrow.Vec3d = up(pos, 1.6f64)
+    let ids: [u32; 64] = [0u32; 64]
+    let n: u32 = marrow.WorldRead.player_list(mut ids)
+    for i in 0..std.num.min(n.to_u64(), 64u64) {
+        let pid: u32 = ids[i]
+        if marrow.WorldRead.player_dim(pid) != m.dim || !fair_player(pid) { continue }
+        let p: marrow.Vec3d = marrow.WorldRead.player_pos(pid)
+        let d: f64 = dist2(pos, p)
+        if d < best_d && sees(m.dim, eye, up(p, 1.6f64)) {
+            best = marrow.player_entity(pid)
+            best_d = d
+        }
+    }
+    let villager: u64 = mc("villager")
+    let trader: u64 = mc("wandering_trader")
+    let golem: u64 = mc("iron_golem")
+    let near = around(m.dim, pos, range, m.entity)
+    for pair in near {
+        let (id, info): (ai.EntityId, marrow.EntityInfo) = pair
+        if info.type_hash != villager && info.type_hash != trader && info.type_hash != golem { continue }
+        let d: f64 = dist2(pos, info.pos)
+        if d < best_d && sees(m.dim, eye, up(info.pos, 1.0f64)) {
+            best = id
+            best_d = d
+        }
+    }
+    best
+}
+
+/// Where the target is, or `.None` when it is gone, too far or may no longer be attacked.
+priv fn target_pos(m: Mob, pos: marrow.Vec3d, range: f64) -> Option<marrow.Vec3d> needs { marrow.WorldRead } {
+    if ai.EntityId.is_null(m.target) { return .None }
+    if player_bits(m.target.bits) is .Some(pid) {
+        if !fair_player(pid) || marrow.WorldRead.player_dim(pid) != m.dim { return .None }
+    }
+    let .Some(info) = marrow.WorldRead.entity_get(m.target) else { return .None }
+    let far: f64 = range * 1.5f64
+    if info.dim != m.dim || dist2(pos, info.pos) > far * far { return .None }
+    .Some(info.pos)
+}
+
+/// Steers the mob. Paths are only searched again every few ticks: the game limits how many it finds.
+priv fn walk(m: Mob, to: marrow.Vec3d, speed: f32) needs { marrow.WorldWrite } {
+    if m.age % THINK_TICKS == 0u32 {
+        let _: bool = marrow.WorldWrite.entity_move_to(m.entity, to, speed)
+    }
+}
+
+priv fn stop(m: Mob) needs { marrow.WorldWrite } {
+    let _: bool = marrow.WorldWrite.entity_stop_navigation(m.entity)
+}
+
+priv fn flee(m: Mob, pos: marrow.Vec3d, from: marrow.Vec3d, speed: f32) needs { marrow.WorldWrite } {
+    let dx: f64 = pos.x - from.x
+    let dz: f64 = pos.z - from.z
+    let d: f64 = std.f64.sqrt(dx * dx + dz * dz)
+    if d > 0.1f64 { walk(m, at(pos.x + dx / d * 8.0f64, pos.y, pos.z + dz / d * 8.0f64), speed) }
+}
+
+// ---------------------------------------------------------------------------
+// Tracking
+// ---------------------------------------------------------------------------
+
+/// The pose of a mob.
+pub fn pose_of(m: Mob) -> u8 {
+    let pose: u8 = if m.stun > 0i32 {
+        POSE_STUNNED
+    } else if m.spell != 0u8 {
+        POSE_CAST
+    } else if (m.flags & F_AGGRESSIVE) != 0u8 {
+        POSE_ATTACK
+    } else {
+        POSE_CROSSED
+    }
+    let shield: u8 = if (m.kind == BASHER || m.kind == INQUISITOR) && (m.flags & F_BROKEN) == 0u8 { POSE_SHIELD } else { 0u8 }
+    let glow: u8 = if (m.flags & F_SHIELDED) != 0u8 { POSE_GLOW } else { 0u8 }
+    pose | shield | glow
+}
+
+/// No time limit, as `save` writes it.
+priv const ENDLESS: u32 = 0xFFFFu32
+
+priv fn save(m: Mob) needs { marrow.WorldWrite } {
+    let life: u32 = if m.life < 0i32 { ENDLESS } else { std.num.min(m.life.to_u32(), ENDLESS - 1u32) }
+    let data: [u8; 5] = [m.flags & (F_SHIELDED | F_BROKEN), m.blocked, m.summons, (life & 0xFFu32).to_u8(), (life >> 8u32).to_u8()]
+    let _: bool = marrow.WorldWrite.entity_data_set(m.entity, data)
+}
+
+/// How much of a knock back the heavy ones ignore.
+priv fn brace(m: Mob) needs { marrow.WorldWrite } {
+    let resistance: f64 = if m.kind == INQUISITOR { 0.8f64 } else if m.kind == INVOKER { 0.3f64 } else { return }
+    let _: bool = marrow.WorldWrite.entity_attr_modifier_set(m.entity, mc("knockback_resistance"), "$NS:knockback_resistance", resistance, marrow.ATTR_OP_ADD_VALUE, false)
+}
+
+priv fn new_mob(entity: ai.EntityId, kind: u8, dim: i32) -> Mob needs { marrow.WorldRead } {
+    let data: [u8; 5] = [0u8; 5]
+    let stored: i64 = marrow.WorldRead.entity_data_get(entity, mut data)
+    let m: Mob = Mob {
+        entity: entity
+        kind: kind
+        dim: dim
+        watchers: Vec.new<u32>()
+        target: ai.ENTITY_NULL
+        ready: [0i32; 5]
+        spell: 0u8
+        warm: 0i32
+        cast: 0i32
+        attack: 0i32
+        stun: 0i32
+        blocked: 0u8
+        flags: 0u8
+        age: (entity.bits % THINK_TICKS.to_u64()).to_u32()
+        summons: 0u8
+        owner: ai.ENTITY_NULL
+        life: -1i32
+        potion: 160i32
+        sent: 255u8
+    }
+    if stored == 5i64 {
+        m.flags = data[0u64]
+        m.blocked = data[1u64]
+        m.summons = data[2u64]
+        let life: u32 = data[3u64].to_u32() | (data[4u64].to_u32() << 8u32)
+        if life != ENDLESS { m.life = life.to_i32() }
+    }
+    // Upstream's firecaller does not start with its spells ready.
+    if kind == FIRECALLER {
+        m.ready[0u64] = 300i32
+        m.ready[1u64] = 160i32
+    }
+    move m
+}
+
+/// The index of a tracked mob.
+pub fn find_mob(s: Server, entity: ai.EntityId) -> Option<u64> {
+    for i in 0..s.mobs.len() {
+        if s.mobs[i].entity.bits == entity.bits { return .Some(i) }
+    }
+    .None
+}
+
+/// Starts or stops driving a mob when a player starts or stops seeing it.
+pub fn on_entity_track(ev: marrow.EntityTrackEvent) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Net } {
+    if ev.is_player || !ev.is_living { return }
+    let kind: u64 = kind_of(ev.entity_type_hash)
+    if kind == KINDS { return }
+    let .Some(lease) = claim() else { return }
+    defer marrow.state_release<std.Box<Server>>(move lease)
+    let v: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+    let index: u64 = match find_mob(v[0u64], ev.entity) {
+        .Some(i) => i,
+        .None => {
+            if !ev.started { return }
+            v[0u64].mobs.push(new_mob(ev.entity, kind.to_u8(), ev.dim))
+            let added: u64 = v[0u64].mobs.len() - 1u64
+            adopt(mut v[0u64], added)
+            added
+        },
+    }
+    if ev.started {
+        if !v[0u64].mobs[index].watchers.contains(ev.watcher_player_id) {
+            v[0u64].mobs[index].watchers.push(ev.watcher_player_id)
+        }
+        send_pose(ev.watcher_player_id, ev.entity, pose_of(v[0u64].mobs[index]))
+        return
+    }
+    let kept: Vec<u32> = Vec.new<u32>()
+    for k in 0u64..v[0u64].mobs[index].watchers.len() {
+        let pid: u32 = v[0u64].mobs[index].watchers[k]
+        if pid != ev.watcher_player_id { kept.push(pid) }
+    }
+    v[0u64].mobs[index].watchers = move kept
+    if v[0u64].mobs[index].kind == INVOKER {
+        let _: bool = marrow.WorldWrite.boss_bar_set_player(ev.entity.bits, ev.watcher_player_id, false)
+    }
+    if v[0u64].mobs[index].watchers.is_empty() { drop_mob(mut v[0u64], index) }
+}
+
+/// Gives a called surrendered its invoker.
+priv fn adopt(mut s: Server, index: u64) {
+    let rest: Vec<(ai.EntityId, ai.EntityId, i32)> = Vec.new<(ai.EntityId, ai.EntityId, i32)>()
+    let entity: u64 = s.mobs[index].entity.bits
+    for entry in s.newborn {
+        let (soul, owner, life): (ai.EntityId, ai.EntityId, i32) = entry
+        if soul.bits == entity {
+            s.mobs[index].owner = owner
+            s.mobs[index].life = life
+        } else {
+            rest.push(entry)
+        }
+    }
+    s.newborn = move rest
+}
+
+priv fn drop_mob(mut s: Server, index: u64) needs { marrow.WorldWrite } {
+    if s.mobs[index].kind == INVOKER {
+        let _: bool = marrow.WorldWrite.boss_bar_remove(s.mobs[index].entity.bits)
+    }
+    let rest: Vec<Mob> = Vec.new<Mob>()
+    let all: Vec<Mob> = std.mem.replace<Vec<Mob>>(mut s.mobs, Vec.new<Mob>())
+    let i: u64 = 0u64
+    for m in move all {
+        if i != index { rest.push(move m) }
+        i += 1u64
+    }
+    s.mobs = move rest
+}
+
+// ---------------------------------------------------------------------------
+// Getting hurt and dying
+// ---------------------------------------------------------------------------
+
+/// Shields, immunities and revenge, and what a death leaves.
+pub fn on_entity_event() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let ev: marrow.EventContext = marrow.Core.event_context()
+    let kind: u32 = marrow.entity_event_kind(ev)
+    if kind == 0u32 { return }
+    let entity: ai.EntityId = marrow.entity_event_entity(ev)
+    let .Some(info) = marrow.WorldRead.entity_get(entity) else { return }
+    let species_id: u64 = kind_of(info.type_hash)
+    if species_id == KINDS { return }
+    let .Some(lease) = claim() else { return }
+    defer marrow.state_release<std.Box<Server>>(move lease)
+    let v: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+    let name: str = species(species_id.to_u8()).path
+    if kind == marrow.ENTITY_EVENT_DEATH {
+        sound(info.dim, info.pos, death_sound(species_id.to_u8(), name), 1.0f32, 1.0f32)
+        if ev.player_id != 0u32 {
+            let _: bool = marrow.WorldWrite.spawn_xp_orb(info.dim, info.pos, species(species_id.to_u8()).xp)
+        }
+    }
+    if kind == marrow.ENTITY_EVENT_DEATH || kind == marrow.ENTITY_EVENT_REMOVED {
+        if find_mob(v[0u64], entity) is .Some(i) { drop_mob(mut v[0u64], i) }
+        return
+    }
+    if kind != marrow.ENTITY_EVENT_HURT { return }
+    let index: u64 = match find_mob(v[0u64], entity) {
+        .Some(i) => i,
+        .None => {
+            v[0u64].mobs.push(new_mob(entity, species_id.to_u8(), info.dim))
+            v[0u64].mobs.len() - 1u64
+        },
+    }
+    on_hurt(mut v[0u64], index, info)
+}
+
+priv fn hurt_sound(kind: u8, name: str) -> str {
+    match kind {
+        2u8 => "minecraft:entity.pillager.hurt",
+        3u8 => "minecraft:entity.illusioner.hurt",
+        6u8 => "illagerinvasion:entity.illager_brute.hurt",
+        7u8 => "minecraft:entity.illusioner.hurt",
+        _ => "illagerinvasion:entity.$name.hurt",
+    }
+}
+
+priv fn death_sound(kind: u8, name: str) -> str {
+    match kind {
+        2u8 => "minecraft:entity.pillager.death",
+        3u8 => "minecraft:entity.illusioner.death",
+        6u8 => "illagerinvasion:entity.illager_brute.death",
+        7u8 => "minecraft:entity.illusioner.death",
+        _ => "illagerinvasion:entity.$name.death",
+    }
+}
+
+priv fn idle_sound(kind: u8) -> str {
+    match kind {
+        0u8 => "illagerinvasion:entity.basher.idle",
+        1u8 => "illagerinvasion:entity.provoker.idle",
+        2u8 => "minecraft:entity.pillager.ambient",
+        4u8 => "illagerinvasion:entity.sorcerer.idle",
+        5u8 => "illagerinvasion:entity.archivist.ambient",
+        6u8 => "illagerinvasion:entity.illager_brute.ambient",
+        8u8 => "illagerinvasion:entity.firecaller.idle",
+        9u8 => "illagerinvasion:entity.invoker.ambient",
+        10u8 => "illagerinvasion:entity.surrendered.ambient",
+        _ => "minecraft:entity.illusioner.ambient",
+    }
+}
+
+priv fn magic(damage_type: u64) -> bool {
+    damage_type == mc("magic") || damage_type == mc("indirect_magic") || damage_type == mc("thorns") || damage_type == mc("sonic_boom")
+}
+
+priv fn holds_axe(entity: ai.EntityId) -> bool needs { marrow.WorldRead } {
+    let item: u64 = marrow.WorldRead.entity_item(entity, 0u8).key.bits
+    let axes: [str; 7] = ["wooden_axe", "stone_axe", "copper_axe", "iron_axe", "golden_axe", "diamond_axe", "netherite_axe"]
+    for a in axes {
+        if mc(a) == item { return true }
+    }
+    false
+}
+
+priv fn on_hurt(mut s: Server, index: u64, info: marrow.EntityInfo) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let combat: marrow.CombatEventInfo = marrow.Core.combat_info()
+    let attacker: ai.EntityId = ai.EntityId { bits: combat.attacker_id }
+    let projectile: bool = (combat.flags & marrow.COMBAT_FLAG_PROJECTILE) != 0u32
+    let kind: u8 = s.mobs[index].kind
+    let dim: i32 = info.dim
+
+    // Who hit: remembered as the target, unless it was one of their own.
+    let by: u64 = if marrow.WorldRead.entity_get(attacker) is .Some(a) { a.type_hash } else { 0u64 }
+    let own_side: bool = by != 0u64 && is_illager(by)
+    if by != 0u64 && !own_side && kind != SURRENDERED {
+        let creative: bool = if player_bits(attacker.bits) is .Some(pid) { !fair_player(pid) } else { false }
+        if !creative { s.mobs[index].target = attacker }
+    }
+
+    if kind == BASHER || kind == INQUISITOR {
+        let m_flags: u8 = s.mobs[index].flags
+        // The shield stops blows and arrows even before the fight; it only breaks in one.
+        let struck: bool = projectile || (combat.flags & marrow.COMBAT_FLAG_DIRECT) != 0u32
+        if (m_flags & F_BROKEN) == 0u8 && by != 0u64 && struck && !magic(combat.weapon_hash) {
+            let fighting: bool = (m_flags & F_AGGRESSIVE) != 0u8
+            if fighting && ((!projectile && holds_axe(attacker)) || by == mc("iron_golem") || s.mobs[index].blocked >= 4u8) {
+                break_shield(mut s, index, info)
+            } else {
+                if s.mobs[index].blocked < 255u8 { s.mobs[index].blocked += 1u8 }
+                save(s.mobs[index])
+                sound(dim, info.pos, "minecraft:item.shield.block", 1.0f32, 1.0f32)
+                marrow.Core.cancel_event()
+                return
+            }
+        }
+    }
+    if kind == INVOKER {
+        if magic(combat.weapon_hash) {
+            marrow.Core.cancel_event()
+            return
+        }
+        let up_now: bool = (s.mobs[index].flags & F_SHIELDED) != 0u8
+        if projectile {
+            if !up_now && s.roll(2u64) == 0u64 {
+                s.mobs[index].flags |= F_SHIELDED
+                save(s.mobs[index])
+                sound(dim, info.pos, "minecraft:item.shield.block", 1.0f32, 1.0f32)
+            } else if up_now && s.roll(3u64) == 0u64 {
+                s.mobs[index].flags &= ~F_SHIELDED
+                save(s.mobs[index])
+                puff(dim, up(info.pos, 1.0f64), "minecraft:crit", 30u32, 0.6f64, 0.5f32)
+                sound(dim, info.pos, "illagerinvasion:entity.invoker.shield_break", 1.0f32, 1.0f32)
+            }
+            if (s.mobs[index].flags & F_SHIELDED) != 0u8 {
+                marrow.Core.cancel_event()
+                return
+            }
+        }
+    }
+    if kind == NECROMANCER && (s.mobs[index].flags & F_SHIELDED) != 0u8 {
+        marrow.WorldWrite.set_damage_out(combat.damage_in * 0.5f32)
+    }
+    sound(dim, info.pos, hurt_sound(kind, species(kind).path), 1.0f32, 1.0f32)
+}
+
+priv fn break_shield(mut s: Server, index: u64, info: marrow.EntityInfo) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let kind: u8 = s.mobs[index].kind
+    s.mobs[index].flags |= F_BROKEN
+    s.mobs[index].stun = if kind == BASHER { 60i32 } else { 40i32 }
+    save(s.mobs[index])
+    sound(info.dim, info.pos, "minecraft:item.shield.break", 1.0f32, 1.0f32)
+    puff(info.dim, up(info.pos, 1.5f64), "minecraft:crit", 30u32, 0.3f64, 0.1f32)
+    if kind != INQUISITOR { return }
+    puff(info.dim, up(info.pos, 1.0f64), "minecraft:cloud", 30u32, 0.3f64, 0.1f32)
+    sound(info.dim, info.pos, "minecraft:entity.ravager.roar", 1.0f32, 1.0f32)
+    let near = around(info.dim, info.pos, 8.0f64, s.mobs[index].entity)
+    for pair in near {
+        let (id, other): (ai.EntityId, marrow.EntityInfo) = pair
+        if is_monster(other.type_hash) { continue }
+        shove(id, info.pos, other.pos, 0.6f64, 0.4f32)
+        effect(id, "weakness", 200i32, 0u8)
+    }
+}
+
+/// Pushes `id` away from `from`, harder the closer it is, as upstream's knock back.
+pub fn shove(id: ai.EntityId, from: marrow.Vec3d, pos: marrow.Vec3d, strength: f64, lift: f32) needs { marrow.WorldWrite } {
+    let dx: f64 = pos.x - from.x
+    let dz: f64 = pos.z - from.z
+    let f: f64 = std.num.max(dx * dx + dz * dz, 1.0f64)
+    let _: bool = marrow.WorldWrite.entity_set_velocity(id, (dx / f * strength).to_f32(), lift, (dz / f * strength).to_f32())
+}
+
+// ---------------------------------------------------------------------------
+// The tick
+// ---------------------------------------------------------------------------
+
+/// Drives every tracked mob, the magic fire and the spell projectiles.
+pub fn tick_mobs(mut s: Server) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Net } {
+    tick_flames(mut s)
+    tick_shots(mut s)
+    let i: u64 = 0u64
+    while i < s.mobs.len() {
+        if tick_mob(mut s, i) {
+            i += 1u64
+        } else {
+            drop_mob(mut s, i)
+        }
+    }
+}
+
+/// One tick of mob `i`. `false` when it is gone.
+priv fn tick_mob(mut s: Server, i: u64) -> bool needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Net } {
+    let entity: ai.EntityId = s.mobs[i].entity
+    let .Some(info) = marrow.WorldRead.entity_get(entity) else { return false }
+    let kind: u8 = s.mobs[i].kind
+    let what: Species = species(kind)
+    let pos: marrow.Vec3d = info.pos
+    s.mobs[i].dim = info.dim
+    s.mobs[i].age += 1u32
+    if s.mobs[i].attack > 0i32 { s.mobs[i].attack -= 1i32 }
+    for k in 0u64..5u64 {
+        if s.mobs[i].ready[k] > 0i32 { s.mobs[i].ready[k] -= 1i32 }
+    }
+    let think: bool = s.mobs[i].age % THINK_TICKS == 0u32
+    let range: f64 = what.range.to_f64()
+
+    let found: Option<marrow.Vec3d> = target_pos(s.mobs[i], pos, range)
+    if found is .None {
+        s.mobs[i].target = ai.ENTITY_NULL
+        if think && kind != SURRENDERED { s.mobs[i].target = find_target(s.mobs[i], pos, range) }
+        if kind == SURRENDERED && think { s.mobs[i].target = find_target(s.mobs[i], pos, range) }
+    }
+    let seen: Option<marrow.Vec3d> = target_pos(s.mobs[i], pos, range)
+
+    if s.roll(400u64) == 0u64 { sound(info.dim, pos, idle_sound(kind), 1.0f32, 1.0f32) }
+
+    if s.mobs[i].stun > 0i32 {
+        s.mobs[i].stun -= 1i32
+        stop(s.mobs[i])
+    } else if seen is .Some(there) {
+        s.mobs[i].flags |= F_AGGRESSIVE
+        let _: bool = marrow.WorldWrite.entity_look_at(entity, up(there, 1.4f64))
+        if !cast_spells(mut s, i, pos, there) {
+            fight(mut s, i, pos, there)
+        }
+    } else {
+        s.mobs[i].flags &= ~F_AGGRESSIVE
+        end_spell(mut s, i)
+        if kind != SURRENDERED && s.mobs[i].age % 100u32 == 0u32 && s.roll(2u64) == 0u64 {
+            let dx: f64 = s.spread() * 8.0f64
+            let dz: f64 = s.spread() * 8.0f64
+            let _: bool = marrow.WorldWrite.entity_move_to(entity, at(pos.x + dx, pos.y, pos.z + dz), 0.6f32)
+        }
+    }
+
+    if kind == INVOKER {
+        if s.boss_bars ?? true {
+            boss_bar(s.mobs[i], info.health)
+        } else {
+            let _: bool = marrow.WorldWrite.boss_bar_remove(entity.bits)
+        }
+    }
+    if s.mobs[i].sent == 255u8 { brace(s.mobs[i]) }
+    passive(mut s, i, pos)
+
+    let pose: u8 = pose_of(s.mobs[i])
+    if pose != s.mobs[i].sent {
+        s.mobs[i].sent = pose
+        for pid in s.mobs[i].watchers {
+            send_pose(pid, entity, pose)
+        }
+    }
+    true
+}
+
+/// The invoker's yellow boss bar, for everyone who sees it.
+priv fn boss_bar(m: Mob, health: f32) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let max: f32 = marrow.WorldRead.entity_max_health(m.entity) ?? species(INVOKER).hp
+    let part: f32 = if max > 0.0f32 { std.f32.max(0.0f32, std.f32.min(1.0f32, health / max)) } else { 0.0f32 }
+    let key: u64 = m.entity.bits
+    let _: bool = marrow.WorldWrite.boss_bar_set(
+        key, "{\"translate\":\"entity.illagerinvasion.invoker\"}", part,
+        marrow.BOSS_BAR_COLOR_YELLOW, marrow.BOSS_BAR_OVERLAY_PROGRESS, marrow.BOSS_BAR_FLAG_JSON)
+    for pid in m.watchers {
+        let _shown: bool = marrow.WorldWrite.boss_bar_set_player(key, pid, true)
+    }
+}
+
+/// Weapons: hits, arrows, hatchets and potions.
+priv fn fight(mut s: Server, i: u64, pos: marrow.Vec3d, there: marrow.Vec3d) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let kind: u8 = s.mobs[i].kind
+    let d: f64 = dist2(pos, there)
+    let what: Species = species(kind)
+    if kind == BASHER {
+        // A broken shield is swapped for a stone axe.
+        let damage: f32 = if (s.mobs[i].flags & F_BROKEN) != 0u8 { what.damage + 8.0f32 } else { what.damage }
+        melee(mut s, i, pos, there, 1.8f64, damage, 0.1f32, 1.0f32)
+    } else if kind == INQUISITOR {
+        // The stone sword adds 4.
+        melee(mut s, i, pos, there, 2.0f64, what.damage + 4.0f32, 0.8f32, 1.0f32)
+        break_through(s.mobs[i], pos)
+    } else if kind == MARAUDER {
+        if d < 16.0f64 {
+            // Upstream's marauder is a fifth slower while it fights.
+            melee(mut s, i, pos, there, 1.8f64, what.damage, 0.0f32, 1.08f32)
+        } else if d <= 64.0f64 {
+            stop(s.mobs[i])
+            if s.mobs[i].attack == 0i32 {
+                s.mobs[i].attack = 40i32
+                throw_hatchet(mut s, i, pos, there)
+            }
+        } else {
+            walk(s.mobs[i], there, 0.8f32)
+        }
+    } else if kind == ALCHEMIST && s.mobs[i].potion <= 0i32 {
+        if d <= 225.0f64 {
+            stop(s.mobs[i])
+            if s.mobs[i].attack == 0i32 {
+                s.mobs[i].attack = 20i32
+                s.mobs[i].potion = 160i32
+                throw_potion(mut s, i, pos, there)
+            }
+        } else {
+            walk(s.mobs[i], there, 0.85f32)
+        }
+    } else if kind == ALCHEMIST || kind == PROVOKER {
+        if d <= 225.0f64 {
+            stop(s.mobs[i])
+            if s.mobs[i].attack == 0i32 {
+                s.mobs[i].attack = 30i32
+                shoot_arrow(mut s, i, pos, there)
+            }
+        } else {
+            walk(s.mobs[i], there, 0.85f32)
+        }
+    } else if kind == SURRENDERED {
+        swoop(mut s, i, pos, there)
+    } else if d < 64.0f64 {
+        // The casters keep their distance.
+        flee(s.mobs[i], pos, there, 1.0f32)
+    } else if d > 196.0f64 {
+        walk(s.mobs[i], there, 0.8f32)
+    }
+}
+
+priv fn melee(mut s: Server, i: u64, pos: marrow.Vec3d, there: marrow.Vec3d, reach: f64, damage: f32, push: f32, speed: f32) needs { marrow.WorldWrite } {
+    if dist2(pos, there) > reach * reach {
+        walk(s.mobs[i], there, speed)
+        return
+    }
+    if s.mobs[i].attack > 0i32 { return }
+    s.mobs[i].attack = 20i32
+    hurt(s.mobs[i].target, "mob_attack", damage, s.mobs[i].entity)
+    if push > 0.0f32 {
+        let _: bool = marrow.WorldWrite.entity_knockback(s.mobs[i].target, push, pos.x - there.x, pos.z - there.z)
+    }
+}
+
+/// The inquisitor tears leaves, cobwebs and doors out of its way.
+priv fn break_through(m: Mob, pos: marrow.Vec3d) needs { marrow.WorldRead, marrow.WorldWrite } {
+    if m.age % 5u32 != 0u32 || !griefing(m.dim) { return }
+    let .Some(info) = marrow.WorldRead.entity_get(m.entity) else { return }
+    if info.vel.x != 0.0f64 || info.vel.z != 0.0f64 { return }
+    let bx: i32 = std.f64.floor(pos.x).to_i32()
+    let by: i32 = std.f64.floor(pos.y).to_i32()
+    let bz: i32 = std.f64.floor(pos.z).to_i32()
+    for dx in 0i32..3i32 {
+        for dy in 0i32..3i32 {
+            for dz in 0i32..3i32 {
+                let x: i32 = bx + dx - 1i32
+                let y: i32 = by + dy
+                let z: i32 = bz + dz - 1i32
+                let name: str = block_name(marrow.WorldRead.get_block(m.dim, x, y, z))
+                let door: bool = name.ends_with("_door")
+                if name.ends_with("_leaves") || name == "minecraft:cobweb" || door {
+                    // With its drops, as upstream's `destroyBlock`.
+                    let state: u32 = marrow.WorldRead.get_block(m.dim, x, y, z)
+                    let _: bool = marrow.WorldWrite.drop_block_loot(m.dim, x, y, z, state, 0u32, marrow.TOOL_SLOT_NONE, 0u64, 0u32, 0u32)
+                    marrow.WorldWrite.set_block(m.dim, x, y, z, 0u32)
+                    if door { sound(m.dim, pos, "minecraft:entity.zombie.break_wooden_door", 1.0f32, 1.0f32) }
+                }
+            }
+        }
+    }
+}
+
+/// The id of a block state, without its properties.
+pub fn block_name(state: u32) -> str needs { marrow.WorldRead } {
+    if state == 0u32 { return "minecraft:air" }
+    let buf: [u8; 256] = [0u8; 256]
+    let n: i64 = marrow.WorldRead.block_state_name(state, mut buf)
+    if n <= 0i64 || n > 256i64 { return "" }
+    let full: str = std.text.from_utf8_lossy(buf[0u64..n.to_u64()])
+    let end: u64 = full.find("[") catch { std.NotFound { .. } => full.len() }
+    "${full[0u64..end]}"
+}
+
+/// A surrendered flies at its target and chills it.
+priv fn swoop(mut s: Server, i: u64, pos: marrow.Vec3d, there: marrow.Vec3d) needs { marrow.WorldWrite } {
+    let entity: ai.EntityId = s.mobs[i].entity
+    let aim: marrow.Vec3d = up(there, 1.0f64)
+    let d: f64 = std.f64.sqrt(dist2(pos, aim))
+    if d <= 1.3f64 && s.mobs[i].attack == 0i32 {
+        s.mobs[i].attack = 40i32
+        hurt(s.mobs[i].target, "mob_attack", species(SURRENDERED).damage, entity)
+        effect(s.mobs[i].target, "slowness", 60i32, 1u8)
+    }
+    // Backs off after a hit, then dives again.
+    let way: f64 = if s.mobs[i].attack > 20i32 { -0.15f64 } else { 0.3f64 }
+    if s.mobs[i].attack == 20i32 { sound(s.mobs[i].dim, pos, "illagerinvasion:entity.surrendered.charge", 1.0f32, 1.0f32) }
+    if d > 0.1f64 {
+        let _: bool = marrow.WorldWrite.entity_set_velocity(
+            entity, ((aim.x - pos.x) / d * way).to_f32(), ((aim.y - pos.y) / d * way).to_f32(), ((aim.z - pos.z) / d * way).to_f32(),
+        )
+    }
+}
+
+/// What a mob does whether or not it fights.
+priv fn passive(mut s: Server, i: u64, pos: marrow.Vec3d) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let kind: u8 = s.mobs[i].kind
+    let dim: i32 = s.mobs[i].dim
+    let age: u32 = s.mobs[i].age
+    let entity: ai.EntityId = s.mobs[i].entity
+    if kind == ALCHEMIST && s.mobs[i].potion > 0i32 {
+        s.mobs[i].potion -= 1i32
+    } else if kind == NECROMANCER && age % 5u32 == 0u32 {
+        undead_link(mut s, i, pos)
+    } else if kind == INVOKER && age % 2u32 == 0u32 {
+        puff(dim, up(pos, 0.3f64), "minecraft:smoke", 1u32, 0.2f64, 0.005f32)
+    } else if kind == SURRENDERED {
+        if age % 4u32 == 0u32 { puff(dim, up(pos, 1.2f64), "minecraft:white_ash", 4u32, 0.2f64, 0.025f32) }
+        let owned: bool = !ai.EntityId.is_null(s.mobs[i].owner)
+        if owned && marrow.WorldRead.entity_get(s.mobs[i].owner) is .None && s.mobs[i].life > 20i32 {
+            s.mobs[i].life = 20i32
+        }
+        if s.mobs[i].life > 0i32 {
+            s.mobs[i].life -= 1i32
+        } else if s.mobs[i].life == 0i32 && age % 20u32 == 0u32 {
+            hurt(entity, "starve", 1.0f32, ai.ENTITY_NULL)
+        }
+        // Kept with the soul, so that leaving and coming back does not give it forever.
+        if s.mobs[i].life >= 0i32 && (s.mobs[i].sent == 255u8 || age % 20u32 == 0u32) { save(s.mobs[i]) }
+    }
+}
+
+/// The dead near a necromancer fight for it and shield it.
+priv fn undead_link(mut s: Server, i: u64, pos: marrow.Vec3d) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let m_entity: ai.EntityId = s.mobs[i].entity
+    let dim: i32 = s.mobs[i].dim
+    let target: ai.EntityId = s.mobs[i].target
+    let show: bool = s.mobs[i].age % 10u32 == 0u32
+    let any: bool = false
+    let near = around(dim, pos, 30.0f64, m_entity)
+    for pair in near {
+        let (id, info): (ai.EntityId, marrow.EntityInfo) = pair
+        if !is_undead(info.type_hash) { continue }
+        if !ai.EntityId.is_null(target) {
+            let _: bool = marrow.WorldWrite.entity_set_target(id, target, ai.ENTITY_NULL, 0u32)
+        }
+        if dist2(pos, info.pos) > 100.0f64 { continue }
+        any = true
+        effect(id, "strength", 10i32, 0u8)
+        effect(id, "speed", 10i32, 0u8)
+        let _: bool = marrow.WorldWrite.entity_set_fire(id, 0i32)
+        if show { puff(dim, up(info.pos, 1.0f64), "illagerinvasion:necromancer_buff", 1u32, 0.4f64, 0.015f32) }
+    }
+    if any && show { puff(dim, up(pos, 1.0f64), "illagerinvasion:necromancer_buff", 1u32, 0.4f64, 0.015f32) }
+    if any {
+        s.mobs[i].flags |= F_SHIELDED
+    } else {
+        s.mobs[i].flags &= ~F_SHIELDED
+    }
+}

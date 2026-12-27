@@ -1,0 +1,222 @@
+namespace illagerinvasion
+
+// The imbuing table's rules and its server side. The items never leave the player's inventory: the
+// screen only marks which slots to use, so closing it can lose or double nothing.
+
+/// The menu screen.
+pub const SCREEN_IMBUE: u16 = 0x4949u16
+/// A slot nothing was chosen for.
+pub const NO_SLOT: u8 = 255u8
+
+/// Everything is in place.
+pub const IMBUE_OK: u8 = 0u8
+/// No enchanted book.
+pub const IMBUE_NO_BOOK: u8 = 1u8
+/// No item.
+pub const IMBUE_NO_ITEM: u8 = 2u8
+/// No hallowed gem.
+pub const IMBUE_NO_GEM: u8 = 3u8
+/// The book has more than one enchantment.
+pub const IMBUE_TOO_MANY: u8 = 4u8
+/// The book's enchantment cannot be imbued, or is already at its limit.
+pub const IMBUE_INVALID: u8 = 5u8
+/// The item does not have the book's enchantment.
+pub const IMBUE_MISMATCH: u8 = 6u8
+/// The item's level differs from the book's.
+pub const IMBUE_LEVELS: u8 = 7u8
+
+/// Who has a table open.
+@derive(Copy)
+pub struct Viewer {
+    /// The player.
+    pub player_id: u32
+    /// Dimension of the table.
+    pub dim: i32
+    /// X.
+    pub x: i32
+    /// Y.
+    pub y: i32
+    /// Z.
+    pub z: i32
+}
+
+/// Upstream's highest level of an enchantment at this table, `0` when it cannot be imbued.
+pub fn imbue_limit(ench: u64) -> u32 {
+    let limits: [(str, u32); 28] = [
+        ("bane_of_arthropods", 10u32), ("blast_protection", 8u32), ("breach", 5u32), ("density", 5u32),
+        ("efficiency", 10u32), ("feather_falling", 8u32), ("fire_aspect", 5u32), ("fire_protection", 8u32),
+        ("fortune", 10u32), ("impaling", 10u32), ("knockback", 5u32), ("looting", 10u32), ("loyalty", 5u32),
+        ("luck_of_the_sea", 10u32), ("lure", 10u32), ("piercing", 10u32), ("power", 10u32),
+        ("projectile_protection", 8u32), ("protection", 10u32), ("punch", 3u32), ("riptide", 5u32),
+        ("sharpness", 10u32), ("smite", 10u32), ("sweeping_edge", 5u32), ("thorns", 5u32), ("unbreaking", 10u32),
+        ("wind_burst", 5u32), ("", 0u32)
+    ]
+    for entry in limits {
+        let (name, limit): (str, u32) = entry
+        if mc(name) == ench { return limit }
+    }
+    0u32
+}
+
+/// Whether the three stacks can be imbued, checked in upstream's order.
+pub fn imbue_state(
+    has_book: bool,
+    has_item: bool,
+    has_gem: bool,
+    book: [marrow.ItemEnchantment],
+    item: [marrow.ItemEnchantment],
+) -> u8 {
+    if !has_book { return IMBUE_NO_BOOK }
+    if !has_gem { return IMBUE_NO_GEM }
+    if !has_item { return IMBUE_NO_ITEM }
+    if book.len() != 1u64 { return IMBUE_TOO_MANY }
+    if book[0u64].level >= imbue_limit(book[0u64].hash) { return IMBUE_INVALID }
+    for e in item {
+        if e.hash == book[0u64].hash {
+            return if e.level == book[0u64].level { IMBUE_OK } else { IMBUE_LEVELS }
+        }
+    }
+    IMBUE_MISMATCH
+}
+
+/// The enchantments of an inventory slot.
+pub fn enchantments_in(player_id: u32, slot: u8) -> Vec<marrow.ItemEnchantment> needs { marrow.WorldRead } {
+    let out: Vec<marrow.ItemEnchantment> = Vec.new<marrow.ItemEnchantment>()
+    if slot >= 36u8 { return out }
+    let buf: [marrow.ItemEnchantment; 32] = [marrow.item_enchantment_empty(); 32]
+    let n: u32 = marrow.WorldRead.player_item_enchantments(player_id, slot.to_u16(), mut buf)
+    for i in 0u64..std.num.min(n.to_u64(), 32u64) {
+        out.push(buf[i])
+    }
+    out
+}
+
+/// What a slot holds, empty for `NO_SLOT`.
+pub fn held(player_id: u32, slot: u8) -> marrow.StackHandle needs { marrow.WorldRead } {
+    if slot >= 36u8 {
+        return marrow.StackHandle { key: resource.key_from_bits(0u64), amount: 0i64, aux_val: 0u64 }
+    }
+    marrow.WorldRead.player_slot_get(player_id, slot.to_u16())
+}
+
+/// The state of the three chosen slots.
+pub fn imbue_check(player_id: u32, book: u8, item: u8, gem: u8) -> u8 needs { marrow.WorldRead } {
+    let b: marrow.StackHandle = held(player_id, book)
+    let i: marrow.StackHandle = held(player_id, item)
+    let g: marrow.StackHandle = held(player_id, gem)
+    let book_list: Vec<marrow.ItemEnchantment> = enchantments_in(player_id, book)
+    let item_list: Vec<marrow.ItemEnchantment> = enchantments_in(player_id, item)
+    let state: u8 = imbue_state(
+        b.amount > 0i64 && b.key.bits == mc("enchanted_book"),
+        i.amount > 0i64 && !item_list.is_empty() && item != book,
+        g.amount > 0i64 && g.key.bits == mod_hash("hallowed_gem"),
+        book_list.view_of(),
+        item_list.view_of(),
+    )
+    state
+}
+
+/// `meta` with the enchantment `ench` set to `level`, keeping every other component.
+pub fn enchanted(meta: u32, ench: str, level: i32) -> Option<u32> needs { marrow.WorldRead, marrow.WorldWrite } {
+    let patch: component.ComponentPatch = read_patch(meta)?
+    let entries: Vec<component.EnchantmentEntry> = Vec.new<component.EnchantmentEntry>()
+    let found: bool = false
+    // A book in the item slot is upgraded too: its enchantments are stored ones.
+    let key: str = if patch.get_payload(component.KEY_STORED_ENCHANTMENTS) is .Some(_) {
+        component.KEY_STORED_ENCHANTMENTS
+    } else {
+        component.KEY_ENCHANTMENTS
+    }
+    if patch.get_payload(key) is .Some(raw) {
+        let old: Vec<component.EnchantmentEntry> = component.decode_enchantments_payload(raw)?
+        for e in move old {
+            let same: bool = match e.id {
+                .Named(name) => name == ench,
+                .Numeric(_) => false,
+            }
+            if same {
+                if e.level >= level { return .None }
+                found = true
+                continue
+            }
+            entries.push(move e)
+        }
+    }
+    let name: str = ench.clone()
+    entries.push(component.EnchantmentEntry { id: .Named(move name), level: level })
+    let payload: Vec<u8> = component.encode_enchantments_payload(entries.view_of())
+    patch.set_key(key, payload.view_of())
+    let bytes: Vec<u8> = component.encode_patch_checked(patch)?
+    let next: u32 = marrow.WorldWrite.component_merge(0u32, bytes.view_of())
+    if next == 0xFFFF_FFFFu32 { return .None }
+    .Some(next)
+}
+
+priv fn read_patch(meta: u32) -> Option<component.ComponentPatch> needs { marrow.WorldRead } {
+    if meta == 0u32 { return .Some(component.ComponentPatch.new()) }
+    let probe: [u8; 0] = []
+    let n: i64 = marrow.WorldRead.component_export(meta, mut probe)
+    if n <= 0i64 || n.to_u64() > component.MAX_PATCH_BYTES { return .None }
+    let raw: Vec<u8> = Vec.filled<u8>(n.to_u64(), 0u8)
+    if marrow.WorldRead.component_export(meta, mut raw.view_of_mut()) != n { return .None }
+    component.decode_patch(raw.view_of())
+}
+
+/// The name of the enchantment on the item that has the hash `ench`.
+priv fn name_on(meta: u32, ench: u64) -> Option<str> needs { marrow.WorldRead } {
+    let patch: component.ComponentPatch = read_patch(meta)?
+    let raw: [u8] = patch.get_payload(component.KEY_STORED_ENCHANTMENTS) ?? patch.get_payload(component.KEY_ENCHANTMENTS)?
+    let entries: Vec<component.EnchantmentEntry> = component.decode_enchantments_payload(raw)?
+    for e in entries {
+        match e.id {
+            .Named(name) => {
+                if marrow.channel_hash(name) == ench { return .Some(name.clone()) }
+            }
+            .Numeric(_) => {}
+        }
+    }
+    .None
+}
+
+/// Imbues: the item gains a level, the book and one gem are used up.
+pub fn imbue(v: Viewer, book: u8, item: u8, gem: u8) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    let pid: u32 = v.player_id
+    if block_name(marrow.WorldRead.get_block(v.dim, v.x, v.y, v.z)) != "$NS:imbuing_table" { return false }
+    if !marrow.WorldRead.player_may_interact(pid, v.dim, v.x, v.y, v.z) { return false }
+    if marrow.WorldRead.player_dim(pid) != v.dim { return false }
+    let here: marrow.Vec3d = marrow.WorldRead.player_pos(pid)
+    if dist2(here, at(v.x.to_f64() + 0.5f64, v.y.to_f64() + 0.5f64, v.z.to_f64() + 0.5f64)) > 64.0f64 { return false }
+    let .Some(vitals) = marrow.WorldRead.player_vitals(pid) else { return false }
+    if vitals.health <= 0.0f32 || vitals.game_mode == marrow.GAME_MODE_SPECTATOR { return false }
+    if book == item || book == gem || item == gem { return false }
+    if imbue_check(pid, book, item, gem) != IMBUE_OK { return false }
+
+    let wanted: Vec<marrow.ItemEnchantment> = enchantments_in(pid, book)
+    let stack: marrow.StackHandle = held(pid, item)
+    let meta: u32 = (stack.aux_val & 0xFFFF_FFFFu64).to_u32()
+    let .Some(name) = name_on(meta, wanted[0u64].hash) else { return false }
+    let .Some(next) = enchanted(meta, name, wanted[0u64].level.to_i32() + 1i32) else { return false }
+    let result: marrow.StackHandle = marrow.StackHandle { key: stack.key, amount: stack.amount, aux_val: next.to_u64() }
+    if !marrow.WorldWrite.set_player_slot(pid, item.to_u16(), result) { return false }
+    spend(pid, book)
+    spend(pid, gem)
+    sound(v.dim, here, "illagerinvasion:entity.sorcerer.complete_cast", 1.0f32, 1.0f32)
+    true
+}
+
+/// Takes one item from a slot.
+pub fn spend(player_id: u32, slot: u8) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let stack: marrow.StackHandle = held(player_id, slot)
+    if stack.amount <= 0i64 { return }
+    let left: marrow.StackHandle = if stack.amount == 1i64 {
+        marrow.StackHandle { key: resource.key_from_bits(0u64), amount: 0i64, aux_val: 0u64 }
+    } else {
+        marrow.StackHandle { key: stack.key, amount: stack.amount - 1i64, aux_val: stack.aux_val }
+    }
+    let _: bool = marrow.WorldWrite.set_player_slot(player_id, slot.to_u16(), left)
+}
+
+/// The network channel of the table.
+pub fn channel() -> u64 {
+    marrow.channel_hash("$NS:menu")
+}

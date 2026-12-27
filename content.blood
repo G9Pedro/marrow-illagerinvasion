@@ -1,0 +1,375 @@
+namespace illagerinvasion
+
+// Registrations: blocks, items, mobs, projectiles, sounds, particles and the potion.
+
+/// The mod's content namespace.
+pub const NS: str = "illagerinvasion"
+/// Definition index of magic fire among the mod's blocks (it is registered second).
+pub const FIRE_DEF: u32 = 1u32
+/// The items that draw the mobs' bodies.
+pub const PART_ITEMS: [str; 66] = ["part_basher_head", "part_basher_body", "part_basher_arm_r", "part_basher_arm_l", "part_basher_leg", "part_basher_arms", "part_provoker_head", "part_provoker_body", "part_provoker_arm_r", "part_provoker_arm_l", "part_provoker_leg", "part_provoker_arms", "part_marauder_head", "part_marauder_body", "part_marauder_arm_r", "part_marauder_arm_l", "part_marauder_leg", "part_marauder_arms", "part_necromancer_head", "part_necromancer_body", "part_necromancer_arm_r", "part_necromancer_arm_l", "part_necromancer_leg", "part_necromancer_arms", "part_sorcerer_head", "part_sorcerer_body", "part_sorcerer_arm_r", "part_sorcerer_arm_l", "part_sorcerer_leg", "part_sorcerer_arms", "part_archivist_head", "part_archivist_body", "part_archivist_arm_r", "part_archivist_arm_l", "part_archivist_leg", "part_archivist_arms", "part_inquisitor_head", "part_inquisitor_body", "part_inquisitor_arm_r", "part_inquisitor_arm_l", "part_inquisitor_leg", "part_inquisitor_arms", "part_alchemist_head", "part_alchemist_body", "part_alchemist_arm_r", "part_alchemist_arm_l", "part_alchemist_leg", "part_alchemist_arms", "part_firecaller_head", "part_firecaller_body", "part_firecaller_arm_r", "part_firecaller_arm_l", "part_firecaller_leg", "part_firecaller_arms", "part_invoker_head", "part_invoker_body", "part_invoker_arm_r", "part_invoker_arm_l", "part_invoker_leg", "part_invoker_arms", "part_surrendered_head", "part_surrendered_body", "part_surrendered_arm_r", "part_surrendered_arm_l", "part_surrendered_leg", "part_skull_bolt"]
+
+/// Upstream's numbers of one mob.
+pub struct Species {
+    /// Entity path.
+    pub path: str
+    /// Health.
+    pub hp: f32
+    /// Movement speed attribute.
+    pub speed: f32
+    /// Melee damage (`0` for mobs that never hit).
+    pub damage: f32
+    /// Hitbox height.
+    pub height: f32
+    /// Target search range in blocks.
+    pub range: f32
+    /// Experience for a player's kill.
+    pub xp: i32
+}
+
+/// How many mobs the mod adds.
+pub const KINDS: u64 = 11
+
+/// Basher.
+pub const BASHER: u8 = 0u8
+/// Provoker.
+pub const PROVOKER: u8 = 1u8
+/// Marauder.
+pub const MARAUDER: u8 = 2u8
+/// Necromancer.
+pub const NECROMANCER: u8 = 3u8
+/// Sorcerer.
+pub const SORCERER: u8 = 4u8
+/// Archivist.
+pub const ARCHIVIST: u8 = 5u8
+/// Inquisitor.
+pub const INQUISITOR: u8 = 6u8
+/// Alchemist.
+pub const ALCHEMIST: u8 = 7u8
+/// Firecaller.
+pub const FIRECALLER: u8 = 8u8
+/// Invoker.
+pub const INVOKER: u8 = 9u8
+/// Surrendered.
+pub const SURRENDERED: u8 = 10u8
+
+/// The numbers of mob `kind`.
+pub fn species(kind: u8) -> Species {
+    match kind {
+        0u8 => Species { path: "basher", hp: 32.0f32, speed: 0.31f32, damage: 3.0f32, height: 1.92f32, range: 16.0f32, xp: 5i32 },
+        1u8 => Species { path: "provoker", hp: 24.0f32, speed: 0.38f32, damage: 0.0f32, height: 1.92f32, range: 16.0f32, xp: 10i32 },
+        2u8 => Species { path: "marauder", hp: 24.0f32, speed: 0.30f32, damage: 8.0f32, height: 1.92f32, range: 16.0f32, xp: 5i32 },
+        3u8 => Species { path: "necromancer", hp: 32.0f32, speed: 0.38f32, damage: 0.0f32, height: 1.92f32, range: 16.0f32, xp: 10i32 },
+        4u8 => Species { path: "sorcerer", hp: 32.0f32, speed: 0.38f32, damage: 0.0f32, height: 1.92f32, range: 16.0f32, xp: 10i32 },
+        5u8 => Species { path: "archivist", hp: 24.0f32, speed: 0.36f32, damage: 0.0f32, height: 1.92f32, range: 16.0f32, xp: 10i32 },
+        6u8 => Species { path: "inquisitor", hp: 80.0f32, speed: 0.33f32, damage: 10.0f32, height: 2.48f32, range: 16.0f32, xp: 20i32 },
+        7u8 => Species { path: "alchemist", hp: 24.0f32, speed: 0.38f32, damage: 0.0f32, height: 1.92f32, range: 16.0f32, xp: 10i32 },
+        8u8 => Species { path: "firecaller", hp: 32.0f32, speed: 0.38f32, damage: 0.0f32, height: 1.92f32, range: 16.0f32, xp: 10i32 },
+        9u8 => Species { path: "invoker", hp: 250.0f32, speed: 0.36f32, damage: 8.0f32, height: 1.92f32, range: 16.0f32, xp: 50i32 },
+        _ => Species { path: "surrendered", hp: 14.0f32, speed: 0.36f32, damage: 5.0f32, height: 1.42f32, range: 16.0f32, xp: 5i32 },
+    }
+}
+
+/// `xxh64` of this mod's `path`.
+pub fn mod_hash(path: str) -> u64 {
+    marrow.channel_hash("$NS:$path")
+}
+
+/// The mob kind of an entity type, or `KINDS` for anything else. Asked of every entity near a
+/// client, so it allocates nothing. In the order of `species`.
+pub fn kind_of(type_hash: u64) -> u64 {
+    let ids: [str; 11] = [
+        "illagerinvasion:basher", "illagerinvasion:provoker", "illagerinvasion:marauder", "illagerinvasion:necromancer",
+        "illagerinvasion:sorcerer", "illagerinvasion:archivist", "illagerinvasion:inquisitor", "illagerinvasion:alchemist",
+        "illagerinvasion:firecaller", "illagerinvasion:invoker", "illagerinvasion:surrendered"
+    ]
+    let k: u64 = 0
+    while k < KINDS && marrow.channel_hash(ids[k]) != type_hash { k += 1 }
+    k
+}
+
+priv const PLAIN_ITEMS: [str; 6] = [
+    "unusual_dust", "hallowed_gem", "primal_essence", "platinum_chunk", "platinum_sheet", "magical_fire_charge"
+]
+
+priv const SOUNDS: [str; 42] = [
+    "entity.archivist.ambient", "entity.archivist.death", "entity.archivist.hurt", "entity.basher.celebrate",
+    "entity.basher.death", "entity.basher.hurt", "entity.basher.idle", "entity.firecaller.cast", "entity.firecaller.death",
+    "entity.firecaller.hurt", "entity.firecaller.idle", "entity.illager_brute.ambient", "entity.illager_brute.death",
+    "entity.illager_brute.hurt", "entity.invoker.ambient", "entity.invoker.big_cast", "entity.invoker.complete_cast",
+    "entity.invoker.death", "entity.invoker.fangs", "entity.invoker.fangs_cast", "entity.invoker.hurt",
+    "entity.invoker.shield_break", "entity.invoker.shield_create", "entity.invoker.summon_cast",
+    "entity.invoker.teleport_cast", "entity.necromancer.summon", "entity.provoker.celebrate", "entity.provoker.death",
+    "entity.provoker.hurt", "entity.provoker.idle", "entity.sorcerer.cast", "entity.sorcerer.celebrate",
+    "entity.sorcerer.complete_cast", "entity.sorcerer.death", "entity.sorcerer.hurt", "entity.sorcerer.idle",
+    "entity.surrendered.ambient", "entity.surrendered.charge", "entity.surrendered.death", "entity.surrendered.hurt",
+    "item.horn_of_sight.blow", "item.lost_candle.find_ore"
+]
+
+/// An item with no special data.
+pub fn item_def(max_stack: u16, rarity: u8, category: u8) -> content.ItemDef {
+    content.ItemDef {
+        id_hash: 0u64
+        name_off: 0u32
+        name_len: 0u32
+        max_stack: max_stack
+        durability: 0u32
+        rarity: rarity
+        category: category
+        attack_dmg: 0.0f32
+        attack_speed: 0.0f32
+        mining_speed: 1.0f32
+        harvest_tier: 0u8
+        enchantability: 0u16
+        armor_slot: content.ARMOR_NONE
+        armor_pts: 0.0f32
+        toughness: 0.0f32
+        knockback_res: 0.0f32
+        energy_cap: 0u64
+        nutrition: 0u16
+        saturation: 0.0f32
+        flags: 0u32
+        block_id: 0u32
+        model_id: 0u32
+        tab_id: content.CREATIVE_TAB_UNASSIGNED
+    }
+}
+
+priv fn add_item(mut pack: content.ContentPackBuilder, path: str, def: content.ItemDef) {
+    pack.add_item(NS, path, def)
+    let _: bool = pack.add_item_tab_placement(NS, path, NS, "main", "")
+}
+
+priv fn add_entity(mut pack: content.ContentPackBuilder, path: str, width: f32, height: f32, hp: f32, speed: f32, flags: u32) {
+    pack.add_entity(NS, path, content.EntityDef {
+        id_hash: 0u64
+        name_off: 0u32
+        name_len: 0u32
+        width: width
+        height: height
+        eye_height: height * 0.85f32
+        max_hp: hp
+        move_speed: speed
+        attack_dmg: 0.0f32
+        armor: 0.0f32
+        tracking_range: 8u16
+        update_interval: 3u8
+        spawn_group: content.SPAWN_MONSTER
+        flags: flags
+        model_id: 0u32
+    })
+}
+
+priv fn add_blocks(mut pack: content.ContentPackBuilder) {
+    pack.add_block(NS, "imbuing_table", content.BlockDef {
+        id_hash: 0u64
+        name_off: 0u32
+        name_len: 0u32
+        hardness: 3.0f32
+        blast_res: 6.0f32
+        light_level: 0u8
+        min_tool_tier: content.TOOL_TIER_STONE
+        tool_kind_mask: content.TOOL_PICKAXE
+        render_layer: content.RENDER_SOLID
+        flags: content.BLK_OPAQUE | content.BLK_REQUIRES_TOOL
+        state_bits: 0u16
+        model_id: 0u32
+        loot_table_id: 0u32
+        map_color: 0xD87F33u32
+    })
+    add_item(mut pack, "imbuing_table", item_def(64u16, content.RARITY_COMMON, content.ITEM_BLOCK_ITEM))
+    // Must stay the second block: `FIRE_DEF`.
+    pack.add_block(NS, "magic_fire", content.BlockDef {
+        id_hash: 0u64
+        name_off: 0u32
+        name_len: 0u32
+        hardness: 0.0f32
+        blast_res: 0.0f32
+        light_level: 10u8
+        min_tool_tier: 0u8
+        tool_kind_mask: 0u16
+        render_layer: content.RENDER_CUTOUT
+        flags: content.BLK_NO_COLLISION | content.BLK_REPLACEABLE
+        state_bits: 0u16
+        model_id: 0u32
+        loot_table_id: 0u32
+        map_color: 0x7F3FB2u32
+    })
+    let extras: content.BlockExtras = content.block_extras_default()
+    extras.flags = content.MBLX_ENTITY_INSIDE_EVENT | content.MBLX_RANDOM_TICKS
+    let _: bool = pack.set_block_extras(NS, "magic_fire", extras)
+}
+
+priv fn add_items(mut pack: content.ContentPackBuilder) {
+    for path in PLAIN_ITEMS {
+        let rarity: u8 = if path == "hallowed_gem" {
+            content.RARITY_UNCOMMON
+        } else if path == "primal_essence" {
+            content.RARITY_RARE
+        } else {
+            content.RARITY_COMMON
+        }
+        let def: content.ItemDef = item_def(64u16, rarity, content.ITEM_PLAIN)
+        if path == "magical_fire_charge" { def.flags = content.ITEM_USE_ON_HOOK }
+        add_item(mut pack, path, def)
+    }
+    add_item(mut pack, "illusionary_dust", item_def(64u16, content.RARITY_COMMON, content.ITEM_PLAIN))
+    add_item(mut pack, "lost_candle", item_def(64u16, content.RARITY_COMMON, content.ITEM_PLAIN))
+
+    add_item(mut pack, "horn_of_sight", item_def(1u16, content.RARITY_UNCOMMON, content.ITEM_PLAIN))
+    let horn: content.ItemExtras = content.item_extras_empty()
+    horn.use_anim = content.USE_ANIM_TOOT_HORN
+    horn.continuous_use_ticks = 140u32
+    let _: bool = pack.set_item_extras(NS, "horn_of_sight", horn)
+
+    let hatchet: content.ItemDef = item_def(1u16, content.RARITY_EPIC, content.ITEM_WEAPON)
+    hatchet.durability = 327u32
+    hatchet.attack_dmg = 6.0f32
+    hatchet.attack_speed = -1.9f32
+    hatchet.enchantability = 1u16
+    add_item(mut pack, "platinum_infused_hatchet", hatchet)
+    let throw: content.ItemExtras = content.item_extras_empty()
+    throw.use_anim = content.USE_ANIM_TRIDENT
+    throw.continuous_use_ticks = 72000u32
+    let _: bool = pack.set_item_extras(NS, "platinum_infused_hatchet", throw)
+    let _: bool = pack.set_item_repairable(NS, "platinum_infused_hatchet", "$NS:platinum_sheet")
+
+    for k in 0..KINDS {
+        let egg: str = "${species(k.to_u8()).path}_spawn_egg"
+        add_item(mut pack, egg, item_def(64u16, content.RARITY_COMMON, content.ITEM_PLAIN))
+        pack.set_item_spawn_egg(NS, egg, "$NS:${species(k.to_u8()).path}")
+    }
+    add_item(mut pack, "illusioner_spawn_egg", item_def(64u16, content.RARITY_COMMON, content.ITEM_PLAIN))
+    pack.set_item_spawn_egg(NS, "illusioner_spawn_egg", "minecraft:illusioner")
+
+    // The body parts of the mobs: never obtainable, only drawn.
+    for part in PART_ITEMS {
+        let def: content.ItemDef = item_def(1u16, content.RARITY_COMMON, content.ITEM_PLAIN)
+        def.tab_id = content.CREATIVE_TAB_HIDDEN
+        pack.add_item(NS, part, def)
+    }
+}
+
+priv fn add_mobs(mut pack: content.ContentPackBuilder) {
+    let flags: u32 = content.ENT_HOSTILE | content.ENT_SAVEABLE | content.ENT_SUMMONABLE | content.ENT_PUSHABLE
+        | content.ENT_MOB_RENDERER | content.ENT_SILENT_DEFAULT_SOUNDS
+    for k in 0..KINDS {
+        let s: Species = species(k.to_u8())
+        // The surrendered flies.
+        let own: u32 = if k.to_u8() == SURRENDERED { flags | content.ENT_NO_GRAVITY } else { flags }
+        add_entity(mut pack, s.path, 0.5f32, s.height, s.hp, s.speed, own)
+    }
+    add_raid_waves(mut pack)
+    let shot: u32 = content.ENT_NON_LIVING | content.ENT_NO_SHADOW | content.ENT_SUMMONABLE | content.ENT_SAVEABLE
+    add_entity(mut pack, "hatchet", 0.35f32, 0.35f32, 1.0f32, 0.0f32, shot)
+    add_entity(mut pack, "skull_bolt", 0.3125f32, 0.3125f32, 1.0f32, 0.0f32, shot)
+    add_entity(mut pack, "flying_magma", 0.95f32, 0.95f32, 1.0f32, 0.0f32, shot)
+    let _: bool = pack.set_entity_base(NS, "hatchet", content.EntityBaseDef {
+        kind: content.ENT_BASE_THROWN_WEAPON
+        break_particle_count: 0u8
+        flags: content.ENT_BASE_FLAG_NO_DISPENSE
+        hit_damage: 8.0f32
+        gravity: 0.05f32
+        render_scale: 1.0f32
+        default_item_hash: mod_hash("platinum_infused_hatchet")
+        hit_sound_hash: marrow.channel_hash("minecraft:item.trident.hit")
+    })
+    let _: bool = pack.set_entity_base(NS, "skull_bolt", content.EntityBaseDef {
+        kind: content.ENT_BASE_THROWN_ITEM
+        break_particle_count: 0u8
+        flags: content.ENT_BASE_FLAG_NO_DISPENSE | content.ENT_BASE_FLAG_NO_GRAVITY
+        hit_damage: 0.0f32
+        gravity: 0.0f32
+        render_scale: 1.5f32
+        default_item_hash: mod_hash("part_skull_bolt")
+        hit_sound_hash: 0u64
+    })
+    let _: bool = pack.set_entity_base(NS, "flying_magma", content.EntityBaseDef {
+        kind: content.ENT_BASE_THROWN_ITEM
+        break_particle_count: 0u8
+        flags: content.ENT_BASE_FLAG_NO_DISPENSE | content.ENT_BASE_FLAG_NO_GRAVITY | content.ENT_BASE_FLAG_FULL_BRIGHT
+        hit_damage: 0.0f32
+        gravity: 0.0f32
+        render_scale: 2.5f32
+        default_item_hash: marrow.channel_hash("minecraft:magma_block")
+        hit_sound_hash: 0u64
+    })
+}
+
+/// Upstream's raiders and how many of each come in waves 1 to 7 (the first number is not used).
+/// The firecaller takes no part, and the invoker is off by default.
+priv fn add_raid_waves(mut pack: content.ContentPackBuilder) {
+    let raiders: [(str, [u8; 8]); 8] = [
+        ("basher", [0u8, 1u8, 2u8, 1u8, 2u8, 3u8, 2u8, 3u8]),
+        ("provoker", [0u8, 1u8, 1u8, 0u8, 2u8, 1u8, 3u8, 2u8]),
+        ("necromancer", [0u8, 0u8, 0u8, 0u8, 1u8, 1u8, 1u8, 1u8]),
+        ("sorcerer", [0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 1u8, 1u8]),
+        ("archivist", [0u8, 1u8, 0u8, 1u8, 2u8, 1u8, 2u8, 3u8]),
+        ("marauder", [0u8, 1u8, 1u8, 1u8, 2u8, 2u8, 3u8, 3u8]),
+        ("inquisitor", [0u8, 0u8, 0u8, 1u8, 0u8, 1u8, 0u8, 2u8]),
+        ("alchemist", [0u8, 0u8, 0u8, 1u8, 2u8, 1u8, 2u8, 2u8]),
+    ]
+    for i in 0u64..8u64 {
+        let (path, waves) = raiders[i]
+        let _: bool = pack.set_entity_raider(NS, path, waves)
+    }
+}
+
+/// Registers everything the mod adds.
+pub fn register_content(mut pack: content.ContentPackBuilder) {
+    add_blocks(mut pack)
+    add_items(mut pack)
+    add_mobs(mut pack)
+    for sound in SOUNDS {
+        pack.add_sound(NS, sound, "subtitles.$sound", content.SoundDef {
+            id_hash: 0u64
+            name_off: 0u32
+            name_len: 0u32
+            subtitle_off: 0u32
+            subtitle_len: 0u32
+            volume: 1.0f32
+            pitch: 1.0f32
+            range: 16.0f32
+            flags: 0u32
+        })
+    }
+    pack.add_particle(NS, "magic_flame", particle(20u16))
+    pack.add_particle(NS, "necromancer_buff", particle(20u16))
+    let speed: str = "minecraft:speed"
+    let strength: str = "minecraft:strength"
+    add_potion(mut pack, "berserking", strength, speed, 600i32, 1u8)
+    add_potion(mut pack, "long_berserking", strength, speed, 1200i32, 0u8)
+    add_potion(mut pack, "strong_berserking", strength, speed, 300i32, 2u8)
+    pack.add_creative_tab_with_icon(NS, "main", "itemGroup.$NS.main", content.CreativeTabDef {
+        id_hash: 0u64
+        name_off: 0u32
+        name_len: 0u32
+        title_off: 0u32
+        title_len: 0u32
+        icon_item_id: 0u32
+        sort_order: 0u16
+        flags: 0u16
+    }, NS, "hallowed_gem")
+}
+
+priv fn particle(lifetime: u16) -> content.ParticleDef {
+    content.ParticleDef {
+        id_hash: 0u64
+        name_off: 0u32
+        name_len: 0u32
+        color_rgba: 0xFFFF_FFFFu32
+        size: 1.0f32
+        gravity: 0.0f32
+        lifetime_ticks: lifetime
+        tex_id: 0u32
+        flags: 0u32
+    }
+}
+
+priv fn add_potion(mut pack: content.ContentPackBuilder, path: str, first: str, second: str, ticks: i32, amp: u8) {
+    let effects: [content.PotionEffectSpec; 2] = [
+        content.PotionEffectSpec { effect_id: first.clone(), duration_ticks: ticks, amplifier: amp, flags: 0u8 },
+        content.PotionEffectSpec { effect_id: second.clone(), duration_ticks: ticks, amplifier: amp, flags: 0u8 }
+    ]
+    pack.add_potion(NS, path, "berserking", effects)
+}

@@ -1,0 +1,254 @@
+namespace illagerinvasion
+
+// The items that do something: horn, dust, candle, fire charge, hatchet. And the table's right click.
+
+priv const SNEAKING: u32 = 1u32 << 0u32
+priv const OFFHAND_SLOT: u16 = 40u16
+/// The hatchet's use duration.
+pub const HATCHET_USE: u32 = 72000u32
+/// Ticks the hatchet must be drawn back before it can be thrown.
+pub const HATCHET_DRAW: u32 = 10u32
+
+priv const MONSTERS: [str; 41] = [
+    "ender_dragon", "giant", "parched", "piglin", "wither", "zombie_villager", "zombified_piglin",
+    "blaze", "bogged", "breeze", "cave_spider", "creaking", "creeper", "drowned", "elder_guardian", "enderman",
+    "endermite", "evoker", "ghast", "guardian", "hoglin", "husk", "illusioner", "magma_cube", "phantom", "piglin_brute",
+    "pillager", "ravager", "shulker", "silverfish", "skeleton", "slime", "spider", "stray", "vex", "vindicator", "warden",
+    "witch", "wither_skeleton", "zoglin", "zombie"
+]
+
+priv fn hand_slot(player_id: u32, hand: u8) -> Option<u16> needs { marrow.WorldRead } {
+    if hand == 1u8 { return .Some(OFFHAND_SLOT) }
+    let selected: u32 = marrow.WorldRead.player_selected_slot(player_id.to_u64())
+    if selected > 8u32 { return .None }
+    .Some(selected.to_u16())
+}
+
+priv fn creative(player_id: u32) -> bool needs { marrow.WorldRead } {
+    let .Some(v) = marrow.WorldRead.player_vitals(player_id) else { return false }
+    v.game_mode == marrow.GAME_MODE_CREATIVE
+}
+
+priv fn take_one(player_id: u32, slot: u16) needs { marrow.WorldRead, marrow.WorldWrite } {
+    if creative(player_id) { return }
+    let stack: marrow.StackHandle = marrow.WorldRead.player_slot_get(player_id, slot)
+    if stack.amount <= 0i64 { return }
+    let left: marrow.StackHandle = if stack.amount == 1i64 {
+        marrow.StackHandle { key: resource.key_from_bits(0u64), amount: 0i64, aux_val: 0u64 }
+    } else {
+        marrow.StackHandle { key: stack.key, amount: stack.amount - 1i64, aux_val: stack.aux_val }
+    }
+    let _: bool = marrow.WorldWrite.set_player_slot(player_id, slot, left)
+}
+
+/// Uses of the mod's items.
+pub fn on_item_action() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let ev: marrow.EventContext = marrow.Core.event_context()
+    if ev.player_id == 0u32 { return }
+    let released: bool = (ev.flags & marrow.EV_FLAG_ITEM_RELEASE_USE) != 0u32
+    if released {
+        if ev.item_hash == mod_hash("platinum_infused_hatchet") { throw_by_player(ev) }
+        return
+    }
+    if !marrow.event_is_plain_item_use(ev) { return }
+    if marrow.WorldRead.player_vitals(ev.player_id) is .Some(v) && v.game_mode == marrow.GAME_MODE_SPECTATOR { return }
+    let .Some(slot) = hand_slot(ev.player_id, ev.hand) else { return }
+    let stack: marrow.StackHandle = marrow.WorldRead.player_slot_get(ev.player_id, slot)
+    if stack.key.bits != ev.item_hash || stack.amount <= 0i64 { return }
+    if marrow.WorldRead.player_item_cooldown(ev.player_id, ev.item_hash) > 0.0f32 { return }
+    if ev.item_hash == mod_hash("illusionary_dust") {
+        use_dust(ev, slot)
+    } else if ev.item_hash == mod_hash("horn_of_sight") {
+        use_horn(ev)
+    } else if ev.face <= 5u8 {
+        if ev.item_hash == mod_hash("lost_candle") {
+            use_candle(ev)
+        } else if ev.item_hash == mod_hash("magical_fire_charge") {
+            use_charge(ev, slot)
+        }
+    }
+}
+
+priv fn use_dust(ev: marrow.EventContext, slot: u16) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let pos: marrow.Vec3d = marrow.WorldRead.player_pos(ev.player_id)
+    sound(ev.dim, pos, "minecraft:entity.illusioner.mirror_move", 1.0f32, 1.0f32)
+    puff(ev.dim, up(pos, 1.0f64), "minecraft:cloud", 15u32, 0.5f64, 0.15f32)
+    let player: ai.EntityId = marrow.player_entity(ev.player_id)
+    effect(player, "invisibility", 1200i32, 0u8)
+    effect(player, "speed", 200i32, 0u8)
+    let _: bool = marrow.WorldWrite.player_set_item_cooldown(ev.player_id, ev.item_hash, 100i32)
+    take_one(ev.player_id, slot)
+}
+
+/// Monsters within 48 blocks glow for three seconds.
+priv fn use_horn(ev: marrow.EventContext) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let pos: marrow.Vec3d = marrow.WorldRead.player_pos(ev.player_id)
+    // A volume above 1 carries further: 4 reaches upstream's 64 blocks.
+    sound(ev.dim, pos, "$NS:item.horn_of_sight.blow", 4.0f32, 1.0f32)
+    let _: bool = marrow.WorldWrite.player_set_item_cooldown(ev.player_id, ev.item_hash, 140i32)
+    let found: [ai.EntityId; 1024] = [ai.ENTITY_NULL; 1024]
+    let r: f64 = 48.0f64
+    let n: u32 = marrow.WorldRead.entity_query_box(ev.dim, at(pos.x - r, pos.y - r, pos.z - r), at(pos.x + r, pos.y + r, pos.z + r), mut found)
+    for i in 0u64..std.num.min(n.to_u64(), 1024u64) {
+        let .Some(info) = marrow.WorldRead.entity_get(found[i]) else { continue }
+        if dist2(pos, info.pos) > r * r || !is_monster(info.type_hash) { continue }
+        effect(found[i], "glowing", 60i32, 0u8)
+    }
+}
+
+/// Whether an entity type is hostile, as upstream's `Enemy`.
+pub fn is_monster(type_hash: u64) -> bool {
+    if kind_of(type_hash) < KINDS { return true }
+    for id in MONSTERS {
+        if mc(id) == type_hash { return true }
+    }
+    false
+}
+
+priv fn is_ore(name: str) -> bool {
+    name.ends_with("_ore") || name == "minecraft:ancient_debris"
+}
+
+/// Names the nearest ore within 8 blocks, or goes out with a hiss.
+priv fn use_candle(ev: marrow.EventContext) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let pos: marrow.Vec3d = marrow.WorldRead.player_pos(ev.player_id)
+    let cx: i32 = std.f64.floor(pos.x).to_i32()
+    let cy: i32 = std.f64.floor(pos.y).to_i32()
+    let cz: i32 = std.f64.floor(pos.z).to_i32()
+    let best: str = ""
+    let near: i32 = 100i32
+    for dx in 0i32..17i32 {
+        for dy in 0i32..17i32 {
+            for dz in 0i32..17i32 {
+                let ox: i32 = dx - 8i32
+                let oy: i32 = dy - 8i32
+                let oz: i32 = dz - 8i32
+                let d: i32 = ox.abs() + oy.abs() + oz.abs()
+                if d >= near { continue }
+                let state: u32 = marrow.WorldRead.get_block(ev.dim, cx + ox, cy + oy, cz + oz)
+                if state == 0u32 { continue }
+                let name: str = block_name(state)
+                if is_ore(name) {
+                    best = name
+                    near = d
+                }
+            }
+        }
+    }
+    let _: bool = marrow.WorldWrite.player_set_item_cooldown(ev.player_id, ev.item_hash, 60i32)
+    if best.is_empty() {
+        sound(ev.dim, pos, "minecraft:block.fire.extinguish", 0.6f32, 1.0f32)
+        return
+    }
+    sound(ev.dim, pos, "$NS:item.lost_candle.find_ore", 1.0f32, 1.0f32)
+    let key: str = best.replace(":", ".")
+    let text: str = "{\"translate\":\"item.$NS.lost_candle.foundNearby\",\"with\":[{\"translate\":\"block.$key\"}]}"
+    let _: bool = marrow.WorldWrite.send_player_message(ev.player_id, marrow.MSG_KIND_ACTIONBAR | marrow.MSG_FLAG_JSON, text)
+}
+
+priv fn use_charge(ev: marrow.EventContext, slot: u16) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let dx: i32 = if ev.face == 4u8 { -1i32 } else if ev.face == 5u8 { 1i32 } else { 0i32 }
+    let dy: i32 = if ev.face == 0u8 { -1i32 } else if ev.face == 1u8 { 1i32 } else { 0i32 }
+    let dz: i32 = if ev.face == 2u8 { -1i32 } else if ev.face == 3u8 { 1i32 } else { 0i32 }
+    let x: i32 = ev.x + dx
+    let y: i32 = ev.y + dy
+    let z: i32 = ev.z + dz
+    if !marrow.WorldRead.player_may_interact(ev.player_id, ev.dim, x, y, z) { return }
+    if !kindle(ev.dim, x, y, z) { return }
+    sound(ev.dim, at(x.to_f64() + 0.5f64, y.to_f64() + 0.5f64, z.to_f64() + 0.5f64), "minecraft:item.firecharge.use", 1.0f32, 1.0f32)
+    take_one(ev.player_id, slot)
+    let .Some(lease) = claim() else { return }
+    defer marrow.state_release<std.Box<Server>>(move lease)
+    let v: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+    if v[0u64].flames.len() < 256u64 {
+        let left: i32 = 300i32 + v[0u64].roll(100u64).to_i32()
+        v[0u64].flames.push(Flame { dim: ev.dim, x: x, y: y, z: z, left: left })
+    }
+}
+
+/// The velocity of a throw along where the player looks.
+pub fn look(yaw: f32, pitch: f32, speed: f64) -> marrow.Vec3d {
+    let y: f64 = yaw.to_f64() * 0.017453292519943295f64
+    let p: f64 = pitch.to_f64() * 0.017453292519943295f64
+    at(-std.f64.sin(y) * std.f64.cos(p) * speed, -std.f64.sin(p) * speed, std.f64.cos(y) * std.f64.cos(p) * speed)
+}
+
+priv fn throw_by_player(ev: marrow.EventContext) needs { marrow.WorldRead, marrow.WorldWrite } {
+    // `block_state_id` holds the ticks of use left.
+    if ev.block_state_id > HATCHET_USE || HATCHET_USE - ev.block_state_id < HATCHET_DRAW { return }
+    let .Some(slot) = hand_slot(ev.player_id, ev.hand) else { return }
+    let stack: marrow.StackHandle = marrow.WorldRead.player_slot_get(ev.player_id, slot)
+    if stack.key.bits != ev.item_hash || stack.amount != 1i64 { return }
+    let free: bool = creative(ev.player_id)
+    let damage: u32 = if marrow.WorldRead.player_item_details(ev.player_id, slot) is .Some(d) { d.damage } else { 0u32 }
+    // A hatchet on its last point stays in the hand, as upstream.
+    if !free && damage + 1u32 >= 327u32 { return }
+    let meta: u32 = (stack.aux_val & 0xFFFF_FFFFu64).to_u32()
+    let thrown: u32 = if free {
+        meta
+    } else {
+        marrow.WorldWrite.component_intern_snbt(meta, marrow.SNBT_ITEM_COMPONENTS, "{\"minecraft:damage\":${damage + 1u32}}")
+    }
+    if thrown == 0xFFFF_FFFFu32 { return }
+    let player: ai.EntityId = marrow.player_entity(ev.player_id)
+    let .Some(info) = marrow.WorldRead.entity_get(player) else { return }
+    let spec: marrow.ProjectileSpawnSpec = marrow.projectile_spawn_spec_default()
+    spec.dim = ev.dim
+    spec.entity_type_hash = mod_hash("hatchet")
+    spec.owner_eid = player.bits
+    spec.pos = up(info.pos, 1.5f64)
+    spec.vel = look(info.yaw, info.pitch, 1.5f64)
+    spec.inaccuracy = 1.0f32
+    spec.item_hash = ev.item_hash
+    spec.meta_id = thrown
+    spec.weapon_hash = ev.item_hash
+    spec.weapon_meta_id = thrown
+    spec.pickup_mode = if free { marrow.PROJ_PICKUP_CREATIVE_ONLY } else { marrow.PROJ_PICKUP_ALLOWED }
+    // The hand is emptied first, so that a hatchet never exists twice.
+    let empty: marrow.StackHandle = marrow.StackHandle { key: resource.key_from_bits(0u64), amount: 0i64, aux_val: 0u64 }
+    if !free && !marrow.WorldWrite.set_player_slot(ev.player_id, slot, empty) { return }
+    if marrow.WorldWrite.spawn_projectile_ex(spec) == 0u64 {
+        if !free { let _: bool = marrow.WorldWrite.set_player_slot(ev.player_id, slot, stack) }
+        return
+    }
+    sound(ev.dim, info.pos, "minecraft:item.trident.throw", 1.0f32, 1.0f32)
+}
+
+/// Opens the imbuing table.
+pub fn on_block_interact() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let ev: marrow.EventContext = marrow.Core.event_context()
+    // The game skips a block's own right-click while the player sneaks with an item.
+    if ev.player_id == 0u32 || ((ev.flags & SNEAKING) != 0u32 && ev.item_hash != 0u64) { return }
+    if block_name(marrow.WorldRead.get_block(ev.dim, ev.x, ev.y, ev.z)) != "$NS:imbuing_table" { return }
+    if !marrow.WorldRead.player_may_interact(ev.player_id, ev.dim, ev.x, ev.y, ev.z) { return }
+    marrow.Core.cancel_event()
+    if ev.hand != 0u8 { return }
+    let .Some(lease) = claim() else { return }
+    defer marrow.state_release<std.Box<Server>>(move lease)
+    let v: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+    let viewer: Viewer = Viewer { player_id: ev.player_id, dim: ev.dim, x: ev.x, y: ev.y, z: ev.z }
+    if !marrow.WorldWrite.open_screen(ev.player_id, SCREEN_IMBUE, ev.dim, ev.x, ev.y, ev.z) { return }
+    let kept: Vec<Viewer> = Vec.new<Viewer>()
+    for k in 0u64..v[0u64].viewers.len() {
+        let other: Viewer = v[0u64].viewers[k]
+        if other.player_id != ev.player_id { kept.push(other) }
+    }
+    kept.push(viewer)
+    v[0u64].viewers = move kept
+}
+
+/// Reads the imbuing clicks where the inventory is current. Nothing happens while no table is open.
+pub fn tick_tables(mut s: Server) needs { marrow.WorldRead, marrow.WorldWrite, marrow.Net } {
+    if s.viewers.is_empty() { return }
+    let buf: [u8; 8] = [0u8; 8]
+    for _n in 0u32..32u32 {
+        let .Some((sender, len)) = marrow.Net.recv(channel(), mut buf) else { break }
+        if len != 3u32 { continue }
+        for v in s.viewers {
+            if v.player_id == sender {
+                let _: bool = imbue(v, buf[0u64], buf[1u64], buf[2u64])
+                break
+            }
+        }
+    }
+}

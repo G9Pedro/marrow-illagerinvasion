@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "key": {
+    "#": "minecraft:amethyst_shard",
+    "B": "illagerinvasion:unusual_dust",
+    "D": "minecraft:diamond",
+    "R": "illagerinvasion:illusionary_dust"
+  },
+  "pattern": [
+    "#B#",
+    "RDR",
+    "#B#"
+  ],
+  "result": {
+    "id": "illagerinvasion:hallowed_gem"
+  }
+}

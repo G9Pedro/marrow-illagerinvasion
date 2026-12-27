@@ -1,0 +1,84 @@
+namespace illagerinvasion
+
+// The hooks that tie the parts together.
+
+/// Upstream's one option that can change in a running game. Its raid switches cannot: raid waves are
+/// part of the mod's content.
+pub fn config_schema() -> content.CfgSchema {
+    let s: content.CfgSchema = content.CfgSchema.for_mod("illagerinvasion")
+    content.CfgSchema.add(mut s, content.CfgField.flag("invokerBossBar", true).server())
+    s
+}
+
+/// The settings were saved: read again on the next tick.
+pub fn on_config_reload() needs { marrow.Core } {
+    let .Some(lease) = claim() else { return }
+    defer marrow.state_release<std.Box<Server>>(move lease)
+    let v: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+    v[0u64].boss_bars = .None
+}
+
+/// Makes the platinum sheet a trim material for the smithing table. Minecraft takes this back when the
+/// server stops and may on a data reload, so it is set again every second.
+priv fn trim_sheet(mut s: Server) needs { marrow.WorldWrite } {
+    if s.ticks % 20u64 == 0u64 {
+        let _: bool = marrow.WorldWrite.item_set_default_components_snbt(marrow.channel_hash("illagerinvasion:platinum_sheet"),
+            "{\"minecraft:provides_trim_material\":\"illagerinvasion:platinum\"}")
+    }
+    s.ticks += 1u64
+}
+
+/// Drops the state of both sides.
+pub fn on_shutdown() needs { marrow.Core } {
+    marrow.state_drop_client<std.Box<Client>>()
+    marrow.state_drop_server<std.Box<Server>>()
+}
+
+/// Opens the table's clicks and the mobs' turn, once per server tick.
+pub fn on_server_tick() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Net, marrow.Data, marrow.Save } {
+    let .Some(lease) = claim() else { return }
+    defer marrow.state_release<std.Box<Server>>(move lease)
+    let v: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+    if v[0u64].boss_bars is .None {
+        v[0u64].boss_bars = .Some(marrow.cfg_bool("invokerBossBar", true))
+    }
+    trim_sheet(mut v[0u64])
+    tick_tables(mut v[0u64])
+    tick_mobs(mut v[0u64])
+}
+
+/// Poses from the server.
+pub fn on_net_s2c() needs { marrow.Core, marrow.Net } {
+    let .Some(lease) = claim_client() else { return }
+    defer marrow.state_release<std.Box<Client>>(move lease)
+    let v: [Client] = std.Box.view_of_mut<Client>(mut lease.value)
+    let buf: [u8; 16] = [0u8; 16]
+    for _n in 0u32..512u32 {
+        let .Some((_sender, len)) = marrow.Net.recv(channel(), mut buf) else { break }
+        if len <= 16u32 { v[0u64].told(buf[0u64..len.to_u64()]) }
+    }
+}
+
+/// Draws the mobs and watches the screen's keys.
+pub fn on_client_tick() needs { marrow.Core, marrow.WorldRead, marrow.Gpu, marrow.Ui, marrow.Input } {
+    let .Some(lease) = claim_client() else { return }
+    defer marrow.state_release<std.Box<Client>>(move lease)
+    let v: [Client] = std.Box.view_of_mut<Client>(mut lease.value)
+    v[0u64].animate()
+    if marrow.Ui.gui_screen_id() != SCREEN_IMBUE.to_u32() {
+        // A screen opened anew starts empty.
+        if v[0u64].picks.open { v[0u64].picks = Picks.new() }
+    } else if marrow.Input.key_just_pressed(marrow.KEY_ESCAPE) || marrow.Input.key_just_pressed(marrow.KEY_E) {
+        let _: bool = marrow.Ui.close_local_screen()
+    }
+}
+
+/// Draws the imbuing screen.
+pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Input, marrow.Net, marrow.WorldRead, marrow.Assets } {
+    if !marrow.Ui.gui_screen_open() || marrow.Ui.gui_screen_id() != SCREEN_IMBUE.to_u32() { return }
+    let .Some(lease) = claim_client() else { return }
+    defer marrow.state_release<std.Box<Client>>(move lease)
+    let v: [Client] = std.Box.view_of_mut<Client>(mut lease.value)
+    v[0u64].picks.open = true
+    draw_imbue(mut v[0u64].picks)
+}

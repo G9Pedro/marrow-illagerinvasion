@@ -1,0 +1,208 @@
+namespace illagerinvasion
+
+// Arrows, hatchets, potions, skull bolts, magma and magic fire.
+
+/// Ticks a skull bolt or magma ball flies before it fades.
+pub const SHOT_TICKS: i32 = 100i32
+
+/// The velocity of an aimed shot: upstream aims a little high to make up for the fall.
+priv fn aim(from: marrow.Vec3d, to: marrow.Vec3d, speed: f64) -> marrow.Vec3d {
+    let dx: f64 = to.x - from.x
+    let dz: f64 = to.z - from.z
+    let dy: f64 = to.y - from.y + std.f64.sqrt(dx * dx + dz * dz) * 0.2f64
+    let d: f64 = std.num.max(std.f64.sqrt(dx * dx + dy * dy + dz * dz), 0.001f64)
+    at(dx / d * speed, dy / d * speed, dz / d * speed)
+}
+
+priv fn launch(path: str, owner: ai.EntityId, dim: i32, from: marrow.Vec3d, vel: marrow.Vec3d, inaccuracy: f32) -> ai.EntityId needs { marrow.WorldWrite } {
+    let spec: marrow.ProjectileSpawnSpec = marrow.projectile_spawn_spec_default()
+    spec.dim = dim
+    spec.entity_type_hash = mod_hash(path)
+    spec.owner_eid = owner.bits
+    spec.pos = from
+    spec.vel = vel
+    spec.inaccuracy = inaccuracy
+    // Mobs' hatchets cannot be picked up, as upstream.
+    spec.pickup_mode = marrow.PROJ_PICKUP_DISALLOWED
+    ai.EntityId { bits: marrow.WorldWrite.spawn_projectile_ex(spec) }
+}
+
+/// A marauder throws.
+pub fn throw_hatchet(mut s: Server, i: u64, pos: marrow.Vec3d, there: marrow.Vec3d) needs { marrow.WorldWrite } {
+    let from: marrow.Vec3d = up(pos, 1.6f64)
+    let dim: i32 = s.mobs[i].dim
+    let _: ai.EntityId = launch("hatchet", s.mobs[i].entity, dim, from, aim(from, up(there, 0.6f64), 1.6f64), 6.0f32)
+    sound(dim, pos, "minecraft:item.trident.throw", 1.0f32, 1.0f32)
+}
+
+/// A skull bolt or magma ball, straight at the target.
+pub fn shoot_spell(mut s: Server, i: u64, path: str, from: marrow.Vec3d, to: marrow.Vec3d, speed: f64) needs { marrow.WorldWrite } {
+    let d: f64 = std.num.max(std.f64.sqrt(dist2(from, to)), 0.001f64)
+    let vel: marrow.Vec3d = at((to.x - from.x) / d * speed, (to.y - from.y) / d * speed, (to.z - from.z) / d * speed)
+    let shot: ai.EntityId = launch(path, s.mobs[i].entity, s.mobs[i].dim, from, vel, 0.0f32)
+    if !ai.EntityId.is_null(shot) { s.shots.push((shot, SHOT_TICKS)) }
+}
+
+priv fn motion(v: marrow.Vec3d) -> str {
+    "Motion:[${v.x.to_f32()}d,${v.y.to_f32()}d,${v.z.to_f32()}d]"
+}
+
+priv fn spread(mut s: Server, v: marrow.Vec3d) -> marrow.Vec3d {
+    at(v.x + s.spread() * 0.08f64, v.y + s.spread() * 0.08f64, v.z + s.spread() * 0.08f64)
+}
+
+/// A provoker or alchemist shoots a vanilla arrow.
+pub fn shoot_arrow(mut s: Server, i: u64, pos: marrow.Vec3d, there: marrow.Vec3d) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let from: marrow.Vec3d = up(pos, 1.5f64)
+    let vel: marrow.Vec3d = spread(mut s, aim(from, up(there, 0.6f64), 1.6f64))
+    let owner: (u64, u64) = marrow.WorldRead.entity_uuid(s.mobs[i].entity) ?? (0u64, 0u64)
+    let snbt: str = "{${motion(vel)},Owner:${uuid_tag(owner)},damage:2.0d,pickup:0b}"
+    let _: ai.EntityId = marrow.WorldWrite.spawn_entity_nbt(s.mobs[i].dim, from, mc("arrow"), snbt)
+    sound(s.mobs[i].dim, pos, "minecraft:entity.skeleton.shoot", 1.0f32, 1.0f32)
+}
+
+/// An alchemist throws a lingering potion of poison, slowness or weakness.
+pub fn throw_potion(mut s: Server, i: u64, pos: marrow.Vec3d, there: marrow.Vec3d) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let from: marrow.Vec3d = up(pos, 1.6f64)
+    let potions: [str; 3] = ["poison", "slowness", "weakness"]
+    let potion: str = potions[s.roll(3u64)]
+    let vel: marrow.Vec3d = spread(mut s, aim(from, up(there, 0.5f64), 0.75f64))
+    let owner: (u64, u64) = marrow.WorldRead.entity_uuid(s.mobs[i].entity) ?? (0u64, 0u64)
+    let item: str = "Item:{id:\"minecraft:lingering_potion\",count:1,components:{\"minecraft:potion_contents\":{potion:\"minecraft:$potion\"}}}"
+    let snbt: str = "{${motion(vel)},Owner:${uuid_tag(owner)},$item}"
+    let _: ai.EntityId = marrow.WorldWrite.spawn_entity_nbt(s.mobs[i].dim, from, mc("lingering_potion"), snbt)
+    sound(s.mobs[i].dim, pos, "minecraft:entity.witch.throw", 1.0f32, 1.0f32)
+}
+
+/// Fades old spell projectiles.
+pub fn tick_shots(mut s: Server) needs { marrow.WorldWrite } {
+    if s.shots.is_empty() { return }
+    let kept: Vec<(ai.EntityId, i32)> = Vec.new<(ai.EntityId, i32)>()
+    for entry in s.shots {
+        let (shot, left): (ai.EntityId, i32) = entry
+        if left > 0i32 {
+            kept.push((shot, left - 1i32))
+        } else {
+            let _: bool = marrow.WorldWrite.entity_despawn(shot)
+        }
+    }
+    s.shots = move kept
+}
+
+/// What a skull bolt or magma ball does where it lands.
+pub fn on_projectile_event(ev: marrow.ProjectileEvent) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let skull: bool = ev.entity_type_hash == mod_hash("skull_bolt")
+    if !skull && ev.entity_type_hash != mod_hash("flying_magma") { return }
+    let hit: bool = ev.kind == marrow.PROJ_EV_HIT_ENTITY
+    if !hit && ev.kind != marrow.PROJ_EV_HIT_BLOCK { return }
+    if skull {
+        if hit && marrow.WorldRead.entity_get(ev.target) is .Some(info) {
+            if is_undead(info.type_hash) {
+                let _: bool = marrow.WorldWrite.entity_heal(ev.target, 5.0f32)
+                effect(ev.target, "speed", 100i32, 2u8)
+            } else {
+                let _: marrow.DamageEvent = marrow.WorldWrite.apply_damage(ev.target, mc("indirect_magic"), 7.0f32, ev.owner)
+                effect(ev.target, "slowness", 100i32, 1u8)
+            }
+        }
+        puff(ev.dim, up(ev.pos, 0.2f64), "minecraft:smoke", 25u32, 0.25f64, 0.05f32)
+        // Upstream's is a wither skull: it bursts, and breaks no block.
+        let _: bool = marrow.WorldWrite.explode(ev.dim, ev.pos.x, ev.pos.y, ev.pos.z, 1.0f32, 0u32, ev.owner)
+    } else {
+        if hit {
+            let _: marrow.DamageEvent = marrow.WorldWrite.apply_damage(ev.target, mc("indirect_magic"), 12.0f32, ev.owner)
+        }
+        // Whether blocks break follows the mob griefing rule, as a ghast's ball does.
+        let flags: u32 = if griefing(ev.dim) { marrow.EXPLODE_BLOCKS | marrow.EXPLODE_FIRE } else { 0u32 }
+        let _: bool = marrow.WorldWrite.explode(ev.dim, ev.pos.x, ev.pos.y, ev.pos.z, 1.0f32, flags, ev.owner)
+        puff(ev.dim, ev.pos, "minecraft:lava", 15u32, 0.4f64, 0.15f32)
+    }
+    let _: bool = marrow.WorldWrite.entity_despawn(ev.projectile)
+}
+
+// ---------------------------------------------------------------------------
+// Magic fire
+// ---------------------------------------------------------------------------
+
+/// The block state of magic fire.
+pub fn magic_fire() -> u32 {
+    marrow.mod_block_state(FIRE_DEF)
+}
+
+priv fn replaceable(name: str) -> bool {
+    name == "minecraft:air" || name == "minecraft:short_grass" || name == "minecraft:tall_grass" || name == "minecraft:fern"
+}
+
+/// Places magic fire at `(x, y, z)` when it can stand there.
+pub fn kindle(dim: i32, x: i32, y: i32, z: i32) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    if !replaceable(block_name(marrow.WorldRead.get_block(dim, x, y, z))) { return false }
+    let floor: str = block_name(marrow.WorldRead.get_block(dim, x, y - 1i32, z))
+    if replaceable(floor) || floor == "minecraft:water" || floor == "minecraft:lava" || floor == "$NS:magic_fire" { return false }
+    marrow.WorldWrite.set_block(dim, x, y, z, magic_fire())
+    true
+}
+
+/// Magic fire all around `pos` when it is on the ground, remembered so that it burns out.
+pub fn kindle_near(mut s: Server, dim: i32, pos: marrow.Vec3d) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let x: i32 = std.f64.floor(pos.x).to_i32()
+    let y: i32 = std.f64.floor(pos.y).to_i32()
+    let z: i32 = std.f64.floor(pos.z).to_i32()
+    if replaceable(block_name(marrow.WorldRead.get_block(dim, x, y - 1i32, z))) { return }
+    for ox in 0i32..3i32 {
+        for oz in 0i32..3i32 {
+            // From the top down, so that no fire is taken for the floor of the next.
+            for down in 0i32..3i32 {
+                let fx: i32 = x + ox - 1i32
+                let fy: i32 = y + 1i32 - down
+                let fz: i32 = z + oz - 1i32
+                if kindle(dim, fx, fy, fz) && s.flames.len() < 256u64 {
+                    s.flames.push(Flame { dim: dim, x: fx, y: fy, z: fz, left: 300i32 + s.roll(100u64).to_i32() })
+                }
+            }
+        }
+    }
+}
+
+/// Puts out the patches whose time is up.
+pub fn tick_flames(mut s: Server) needs { marrow.WorldRead, marrow.WorldWrite } {
+    if s.flames.is_empty() { return }
+    let kept: Vec<Flame> = Vec.new<Flame>()
+    for f in s.flames {
+        if f.left > 0i32 {
+            kept.push(Flame { left: f.left - 1i32, ..f })
+        } else if block_name(marrow.WorldRead.get_block(f.dim, f.x, f.y, f.z)) == "$NS:magic_fire" {
+            marrow.WorldWrite.set_block(f.dim, f.x, f.y, f.z, 0u32)
+        }
+    }
+    s.flames = move kept
+}
+
+priv fn timed(dim: i32, x: i32, y: i32, z: i32) -> bool needs { marrow.Core } {
+    let .Some(lease) = claim() else { return false }
+    defer marrow.state_release<std.Box<Server>>(move lease)
+    let v: [Server] = std.Box.view_of_mut<Server>(mut lease.value)
+    let found: bool = false
+    for k in 0u64..v[0u64].flames.len() {
+        let f: Flame = v[0u64].flames[k]
+        if f.dim == dim && f.x == x && f.y == y && f.z == z { found = true }
+    }
+    found
+}
+
+/// Magic fire burns whoever stands in it, except illagers. Fire left from an earlier session goes
+/// out on a random tick.
+pub fn on_block_event() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let .Some(ev) = marrow.WorldWrite.block_event() else { return }
+    if ev.block_hash != mod_hash("magic_fire") { return }
+    if ev.kind == marrow.BEV_RANDOM_TICK {
+        // A patch still counting down is left to its timer.
+        if !timed(ev.dim, ev.x, ev.y, ev.z) { marrow.WorldWrite.set_block(ev.dim, ev.x, ev.y, ev.z, 0u32) }
+        return
+    }
+    if ev.kind != marrow.BEV_ENTITY_INSIDE || (ev.flags & marrow.BEV_FLAG_FIRE_IMMUNE) != 0u32 { return }
+    let victim: ai.EntityId = ai.EntityId { bits: ev.entity_id }
+    let .Some(info) = marrow.WorldRead.entity_get(victim) else { return }
+    if is_illager(info.type_hash) { return }
+    let _: marrow.DamageEvent = marrow.WorldWrite.apply_damage(victim, mc("in_fire"), 3.0f32, ai.ENTITY_NULL)
+    let _: bool = marrow.WorldWrite.entity_set_fire(victim, 20i32)
+}

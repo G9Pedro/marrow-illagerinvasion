@@ -1,0 +1,56 @@
+{
+  "sources": [
+    {
+      "type": "minecraft:single",
+      "resource": "minecraft:entity/enderdragon/dragon_fireball"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "illagerinvasion:entity/basher"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "illagerinvasion:entity/provoker"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "illagerinvasion:entity/marauder"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "illagerinvasion:entity/necromancer"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "illagerinvasion:entity/sorcerer"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "illagerinvasion:entity/archivist"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "illagerinvasion:entity/inquisitor"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "illagerinvasion:entity/alchemist"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "illagerinvasion:entity/firecaller"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "illagerinvasion:entity/invoker"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "illagerinvasion:entity/surrendered"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "illagerinvasion:entity/skullbolt"
+    }
+  ]
+}

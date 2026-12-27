@@ -1,0 +1,459 @@
+namespace illagerinvasion
+
+// The casters' spells, with upstream's warm-up, casting time, pause and cooldown in ticks.
+
+/// Provoker: strength and speed for illagers.
+pub const S_BUFF: u8 = 1u8
+/// Necromancer: zombies and skeletons.
+pub const S_UNDEAD: u8 = 2u8
+/// Necromancer: a skull bolt.
+pub const S_SKULL: u8 = 3u8
+/// Sorcerer: teleports away.
+pub const S_BLINK: u8 = 4u8
+/// Sorcerer: magic fire.
+pub const S_FLAMES: u8 = 5u8
+/// Archivist: enchants an illager's weapon.
+pub const S_ENCHANT: u8 = 6u8
+/// Archivist: throws everyone back.
+pub const S_LEVITATE: u8 = 7u8
+/// Firecaller: fire around itself.
+pub const S_INFERNO: u8 = 8u8
+/// Firecaller: flying magma.
+pub const S_MAGMA: u8 = 9u8
+/// Invoker: blast around itself.
+pub const S_BLAST: u8 = 10u8
+/// Invoker: teleports away.
+pub const S_ESCAPE: u8 = 11u8
+/// Invoker: surrendered souls.
+pub const S_SOULS: u8 = 12u8
+/// Invoker: rings of fangs around its foes.
+pub const S_RINGS: u8 = 13u8
+/// Invoker: fangs towards its target.
+pub const S_FANGS: u8 = 14u8
+
+/// Upstream's numbers of one spell.
+@derive(Copy)
+pub struct Spell {
+    /// Ticks until it takes effect.
+    pub warm: i32
+    /// Ticks the casting lasts.
+    pub cast: i32
+    /// Ticks from the start until the same goal may start again.
+    pub interval: i32
+    /// Ticks from the effect until the mob is ready again, `0` for none.
+    pub cooldown: i32
+}
+
+/// The numbers of spell `id`.
+pub fn spell(id: u8) -> Spell {
+    match id {
+        1u8 => Spell { warm: 40i32, cast: 60i32, interval: 140i32, cooldown: 300i32 },
+        2u8 => Spell { warm: 20i32, cast: 100i32, interval: 340i32, cooldown: 0i32 },
+        3u8 => Spell { warm: 40i32, cast: 60i32, interval: 140i32, cooldown: 100i32 },
+        4u8 => Spell { warm: 30i32, cast: 30i32, interval: 400i32, cooldown: 220i32 },
+        5u8 => Spell { warm: 60i32, cast: 60i32, interval: 140i32, cooldown: 100i32 },
+        6u8 => Spell { warm: 50i32, cast: 50i32, interval: 400i32, cooldown: 300i32 },
+        7u8 => Spell { warm: 50i32, cast: 50i32, interval: 400i32, cooldown: 220i32 },
+        8u8 => Spell { warm: 50i32, cast: 50i32, interval: 400i32, cooldown: 300i32 },
+        9u8 => Spell { warm: 60i32, cast: 60i32, interval: 400i32, cooldown: 160i32 },
+        10u8 => Spell { warm: 50i32, cast: 50i32, interval: 400i32, cooldown: 300i32 },
+        11u8 => Spell { warm: 30i32, cast: 30i32, interval: 400i32, cooldown: 180i32 },
+        12u8 => Spell { warm: 20i32, cast: 100i32, interval: 340i32, cooldown: 0i32 },
+        13u8 => Spell { warm: 20i32, cast: 40i32, interval: 100i32, cooldown: 100i32 },
+        _ => Spell { warm: 20i32, cast: 40i32, interval: 100i32, cooldown: 0i32 },
+    }
+}
+
+/// The spells of a kind, most important first, filled up with `0`.
+pub fn spells_of(kind: u8) -> [u8; 5] {
+    match kind {
+        1u8 => [1u8, 0u8, 0u8, 0u8, 0u8],
+        3u8 => [2u8, 3u8, 0u8, 0u8, 0u8],
+        4u8 => [5u8, 4u8, 0u8, 0u8, 0u8],
+        5u8 => [6u8, 7u8, 0u8, 0u8, 0u8],
+        8u8 => [8u8, 9u8, 0u8, 0u8, 0u8],
+        9u8 => [11u8, 10u8, 12u8, 13u8, 14u8],
+        _ => [0u8, 0u8, 0u8, 0u8, 0u8],
+    }
+}
+
+priv fn prepare_sound(id: u8) -> str {
+    match id {
+        1u8 => "minecraft:entity.illusioner.prepare_blindness",
+        2u8 => "illagerinvasion:entity.necromancer.summon",
+        3u8 => "minecraft:entity.evoker.prepare_attack",
+        4u8 => "minecraft:entity.illusioner.prepare_mirror",
+        5u8 => "illagerinvasion:entity.sorcerer.cast",
+        6u8 => "minecraft:entity.evoker.prepare_summon",
+        7u8 => "minecraft:entity.illusioner.prepare_blindness",
+        8u8 => "illagerinvasion:entity.firecaller.cast",
+        9u8 => "minecraft:item.firecharge.use",
+        10u8 => "illagerinvasion:entity.invoker.big_cast",
+        11u8 => "illagerinvasion:entity.invoker.teleport_cast",
+        12u8 => "illagerinvasion:entity.invoker.summon_cast",
+        _ => "illagerinvasion:entity.invoker.fangs_cast",
+    }
+}
+
+priv fn done_sound(id: u8) -> str {
+    match id {
+        4u8 => "illagerinvasion:entity.sorcerer.complete_cast",
+        5u8 => "illagerinvasion:entity.sorcerer.complete_cast",
+        10u8 => "illagerinvasion:entity.invoker.complete_cast",
+        11u8 => "illagerinvasion:entity.invoker.complete_cast",
+        12u8 => "illagerinvasion:entity.invoker.complete_cast",
+        13u8 => "illagerinvasion:entity.invoker.complete_cast",
+        14u8 => "illagerinvasion:entity.invoker.complete_cast",
+        _ => "minecraft:entity.evoker.cast_spell",
+    }
+}
+
+priv fn foes(dim: i32, pos: marrow.Vec3d, r: f64, but: ai.EntityId) -> Vec<(ai.EntityId, marrow.EntityInfo)> needs { marrow.WorldRead } {
+    let out: Vec<(ai.EntityId, marrow.EntityInfo)> = Vec.new<(ai.EntityId, marrow.EntityInfo)>()
+    let found = around(dim, pos, r, but)
+    let player: u64 = mc("player")
+    let ids: [u32; 64] = [0u32; 64]
+    let n: u32 = marrow.WorldRead.player_list(mut ids)
+    for pair in found {
+        let (id, info): (ai.EntityId, marrow.EntityInfo) = pair
+        if is_illager(info.type_hash) || info.health <= 0.0f32 { continue }
+        if info.type_hash == player {
+            let fair: bool = true
+            for i in 0..std.num.min(n.to_u64(), 64u64) {
+                if marrow.player_entity(ids[i]).bits == id.bits && !fair_player(ids[i]) { fair = false }
+            }
+            if !fair { continue }
+        }
+        out.push((id, info))
+    }
+    out
+}
+
+/// The foes that are no monsters: whom the archivist throws and the rings of fangs are called on.
+pub fn bystanders(dim: i32, pos: marrow.Vec3d, r: f64, but: ai.EntityId) -> Vec<(ai.EntityId, marrow.EntityInfo)> needs { marrow.WorldRead } {
+    let out: Vec<(ai.EntityId, marrow.EntityInfo)> = Vec.new<(ai.EntityId, marrow.EntityInfo)>()
+    let found = foes(dim, pos, r, but)
+    for pair in found {
+        let (id, info): (ai.EntityId, marrow.EntityInfo) = pair
+        if !is_monster(info.type_hash) { out.push((id, info)) }
+    }
+    out
+}
+
+priv fn any_fighter(dim: i32, pos: marrow.Vec3d, r: f64, but: ai.EntityId) -> bool needs { marrow.WorldRead } {
+    let near = foes(dim, pos, r, but)
+    for pair in near {
+        let (_, info): (ai.EntityId, marrow.EntityInfo) = pair
+        if info.type_hash == mc("player") || info.type_hash == mc("iron_golem") { return true }
+    }
+    false
+}
+
+/// An illager near the archivist whose weapon it can still improve: the mob and the new components.
+priv fn enchantable(dim: i32, pos: marrow.Vec3d, but: ai.EntityId) -> Option<(ai.EntityId, u64, u32)> needs { marrow.WorldRead, marrow.WorldWrite } {
+    let near = around(dim, pos, 16.0f64, but)
+    for pair in near {
+        let (id, info): (ai.EntityId, marrow.EntityInfo) = pair
+        if !is_illager(info.type_hash) { continue }
+        let held: marrow.StackHandle = marrow.WorldRead.entity_item(id, 0u8)
+        if held.key.bits == 0u64 || held.amount <= 0i64 { continue }
+        let .Some((ench, level)) = enchant_for(held.key.bits) else { continue }
+        let meta: u32 = (held.aux_val & 0xFFFF_FFFFu64).to_u32()
+        let .Some(next) = enchanted(meta, ench, level) else { continue }
+        return .Some((id, held.key.bits, next))
+    }
+    .None
+}
+
+/// Upstream's enchantment and level for a weapon.
+priv fn enchant_for(item: u64) -> Option<(str, i32)> {
+    let weapons: [(str, str, i32); 11] = [
+        ("bow", "power", 3i32), ("crossbow", "piercing", 4i32), ("trident", "impaling", 3i32),
+        ("iron_axe", "sharpness", 3i32), ("iron_sword", "sharpness", 3i32), ("stone_axe", "sharpness", 3i32),
+        ("stone_sword", "sharpness", 3i32), ("golden_axe", "sharpness", 3i32), ("golden_sword", "sharpness", 3i32),
+        ("diamond_axe", "sharpness", 3i32), ("diamond_sword", "sharpness", 3i32)
+    ]
+    for entry in weapons {
+        let (name, ench, level): (str, str, i32) = entry
+        if mc(name) == item { return .Some(("minecraft:$ench", level)) }
+    }
+    .None
+}
+
+priv fn ready_for(s: Server, i: u64, id: u8, pos: marrow.Vec3d) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    let entity: ai.EntityId = s.mobs[i].entity
+    let dim: i32 = s.mobs[i].dim
+    if id == S_UNDEAD {
+        return s.mobs[i].summons < 4u8
+    }
+    if id == S_BLINK { return any_fighter(dim, pos, 8.0f64, entity) }
+    if id == S_ENCHANT { return enchantable(dim, pos, entity) is .Some(_) }
+    if id == S_LEVITATE { return !bystanders(dim, pos, 6.0f64, entity).is_empty() }
+    if id == S_MAGMA { return !any_fighter(dim, pos, 5.0f64, entity) }
+    if id == S_ESCAPE { return any_fighter(dim, pos, 6.0f64, entity) }
+    if id == S_RINGS { return !bystanders(dim, pos, 18.0f64, entity).is_empty() }
+    if id == S_SOULS {
+        let souls: u64 = mod_hash("surrendered")
+        let n: u32 = 0u32
+        let near = around(dim, pos, 20.0f64, entity)
+        for pair in near {
+            let (_, info): (ai.EntityId, marrow.EntityInfo) = pair
+            if info.type_hash == souls { n += 1u32 }
+        }
+        return n < 3u32
+    }
+    true
+}
+
+/// Drops a running spell.
+pub fn end_spell(mut s: Server, i: u64) {
+    s.mobs[i].spell = 0u8
+    s.mobs[i].warm = 0i32
+    s.mobs[i].cast = 0i32
+}
+
+/// Runs the mob's spells. `true` while it casts, so that it stands still.
+pub fn cast_spells(mut s: Server, i: u64, pos: marrow.Vec3d, there: marrow.Vec3d) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    let kind: u8 = s.mobs[i].kind
+    let list: [u8; 5] = spells_of(kind)
+    if s.mobs[i].spell != 0u8 {
+        let id: u8 = s.mobs[i].spell
+        let entity: ai.EntityId = s.mobs[i].entity
+        let _: bool = marrow.WorldWrite.entity_stop_navigation(entity)
+        if id == S_MAGMA {
+            puff(s.mobs[i].dim, up(pos, 2.5f64), "minecraft:flame", 2u32, 0.2f64, 0.05f32)
+            puff(s.mobs[i].dim, up(pos, 2.5f64), "minecraft:large_smoke", 2u32, 0.2f64, 0.05f32)
+        } else if s.mobs[i].cast % 4i32 == 0i32 {
+            puff(s.mobs[i].dim, up(pos, 2.0f64), "minecraft:witch", 2u32, 0.3f64, 0.0f32)
+        }
+        if s.mobs[i].warm > 0i32 {
+            s.mobs[i].warm -= 1i32
+            if s.mobs[i].warm == 0i32 { perform(mut s, i, id, pos, there) }
+        }
+        s.mobs[i].cast -= 1i32
+        if s.mobs[i].cast <= 0i32 { end_spell(mut s, i) }
+        return true
+    }
+    // The queries behind `ready_for` are not needed every tick.
+    if s.mobs[i].age % 5u32 != 0u32 { return false }
+    for k in 0u64..5u64 {
+        let id: u8 = list[k]
+        if id == 0u8 { break }
+        if s.mobs[i].ready[k] > 0i32 || !ready_for(s, i, id, pos) { continue }
+        // Upstream's necromancer calls fewer of the dead the more zombies it already has.
+        if id == S_UNDEAD && s.roll(5u64) + 1u64 <= zombies_near(s.mobs[i].dim, pos, s.mobs[i].entity) { continue }
+        let what: Spell = spell(id)
+        s.mobs[i].spell = id
+        s.mobs[i].warm = what.warm
+        s.mobs[i].cast = what.cast
+        s.mobs[i].ready[k] = what.interval
+        sound(s.mobs[i].dim, pos, prepare_sound(id), 1.0f32, 1.0f32)
+        return true
+    }
+    false
+}
+
+priv fn zombies_near(dim: i32, pos: marrow.Vec3d, but: ai.EntityId) -> u64 needs { marrow.WorldRead } {
+    let zombie: u64 = mc("zombie")
+    let n: u64 = 0u64
+    let near = around(dim, pos, 16.0f64, but)
+    for pair in near {
+        let (_, info): (ai.EntityId, marrow.EntityInfo) = pair
+        if info.type_hash == zombie { n += 1u64 }
+    }
+    n
+}
+
+priv fn summon(mut s: Server, dim: i32, pos: marrow.Vec3d, type_hash: u64) -> ai.EntityId needs { marrow.WorldWrite } {
+    let dx: f64 = (s.roll(5u64).to_i64() - 2i64).to_f64()
+    let dz: f64 = (s.roll(5u64).to_i64() - 2i64).to_f64()
+    marrow.WorldWrite.spawn_entity_nbt(dim, at(pos.x + dx, pos.y + 1.0f64, pos.z + dz), type_hash, live_snbt())
+}
+
+/// Save data long enough that the game spawns at once and tells the real entity (`SNBT_MAX_BYTES`).
+priv fn live_snbt() -> str {
+    let out: str = "{"
+    while out.len() <= marrow.SNBT_MAX_BYTES {
+        out.push("                                                                ")
+    }
+    out.push("}")
+    out
+}
+
+/// Tries to move the mob 9 to 10 blocks away, onto the ground with room for it.
+pub fn teleport_away(mut s: Server, entity: ai.EntityId, dim: i32, pos: marrow.Vec3d) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    for _try in 0u32..32u32 {
+        let dx: f64 = (s.roll(21u64).to_i64() - 10i64).to_f64()
+        let dz: f64 = (s.roll(21u64).to_i64() - 10i64).to_f64()
+        if std.f64.abs(dx) <= 9.0f64 && std.f64.abs(dz) <= 9.0f64 { continue }
+        let top: marrow.Vec3d = at(pos.x + dx, pos.y + 6.0f64, pos.z + dz)
+        let .Some(floor) = marrow.WorldRead.raycast(dim, top, at(0.0f64, -1.0f64, 0.0f64), 12.0f32) else { continue }
+        let spot: marrow.Vec3d = at(top.x, (floor.y + 1i32).to_f64(), top.z)
+        if marrow.WorldRead.raycast(dim, up(spot, 0.05f64), at(0.0f64, 1.0f64, 0.0f64), 2.0f32) is .Some(_) { continue }
+        if block_name(marrow.WorldRead.get_block(dim, floor.x, floor.y + 1i32, floor.z)) != "minecraft:air" { continue }
+        let _: ai.EntityId = marrow.WorldWrite.entity_teleport(entity, dim, spot, 0.0f32, 0.0f32, 0u32)
+        return true
+    }
+    false
+}
+
+priv fn blast(dim: i32, pos: marrow.Vec3d, but: ai.EntityId, near: Vec<(ai.EntityId, marrow.EntityInfo)>, damage: f32, strength: f64, lift: f32) needs { marrow.WorldWrite } {
+    for pair in near {
+        let (id, info): (ai.EntityId, marrow.EntityInfo) = pair
+        shove(id, pos, info.pos, strength, lift)
+        let _: marrow.DamageEvent = marrow.WorldWrite.apply_damage(id, mc("indirect_magic"), damage, but)
+        puff(dim, up(info.pos, 2.0f64), "minecraft:smoke", 10u32, 0.2f64, 0.015f32)
+    }
+}
+
+/// A row of fangs, each a little later than the one before.
+priv fn fang(dim: i32, x: f64, z: f64, y: f64, yaw: f64, warm: i32, owner: (u64, u64)) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let top: marrow.Vec3d = at(x, y + 1.5f64, z)
+    let .Some(floor) = marrow.WorldRead.raycast(dim, top, at(0.0f64, -1.0f64, 0.0f64), 4.0f32) else { return }
+    let degrees: f32 = (yaw * 57.295776f64).to_f32()
+    let snbt: str = "{Warmup:$warm,Owner:${uuid_tag(owner)},Rotation:[${degrees}f,0f]}"
+    let _: ai.EntityId = marrow.WorldWrite.spawn_entity_nbt(dim, at(x, (floor.y + 1i32).to_f64(), z), mc("evoker_fangs"), snbt)
+}
+
+/// An entity UUID as save data writes it.
+pub fn uuid_tag(id: (u64, u64)) -> str {
+    let (hi, lo): (u64, u64) = id
+    "[I;${signed(hi >> 32u64)},${signed(hi & 0xFFFF_FFFFu64)},${signed(lo >> 32u64)},${signed(lo & 0xFFFF_FFFFu64)}]"
+}
+
+priv fn signed(part: u64) -> i64 {
+    let v: i64 = part.to_i64()
+    if v >= 2147483648i64 { v - 4294967296i64 } else { v }
+}
+
+priv fn fang_rings(dim: i32, pos: marrow.Vec3d, but: ai.EntityId) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let owner: (u64, u64) = marrow.WorldRead.entity_uuid(but) ?? (0u64, 0u64)
+    let near = bystanders(dim, pos, 18.0f64, but)
+    let rings: u32 = 0u32
+    for pair in near {
+        let (_, info): (ai.EntityId, marrow.EntityInfo) = pair
+        // A crowd must not fill the world with fangs.
+        if rings == 8u32 { break }
+        rings += 1u32
+        for k in 0u32..5u32 {
+            let turn: f64 = k.to_f64() * 1.2566370614359172f64
+            fang(dim, info.pos.x + std.f64.cos(turn) * 1.5f64, info.pos.z + std.f64.sin(turn) * 1.5f64, info.pos.y, turn, 4i32, owner)
+        }
+    }
+}
+
+priv fn fang_lines(dim: i32, pos: marrow.Vec3d, there: marrow.Vec3d, but: ai.EntityId) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let owner: (u64, u64) = marrow.WorldRead.entity_uuid(but) ?? (0u64, 0u64)
+    let y: f64 = std.num.max(there.y, pos.y)
+    let way: f64 = std.f64.atan2(there.z - pos.z, there.x - pos.x)
+    if dist2(pos, there) < 9.0f64 {
+        for k in 0u32..5u32 {
+            let turn: f64 = way + k.to_f64() * 1.2566370614359172f64
+            fang(dim, pos.x + std.f64.cos(turn) * 1.5f64, pos.z + std.f64.sin(turn) * 1.5f64, y, turn, 0i32, owner)
+        }
+        for ring in 0u32..2u32 {
+            let r: f64 = 2.5f64 + ring.to_f64()
+            for k in 0u32..8u32 {
+                let turn: f64 = way + k.to_f64() * 0.7853981633974483f64 + 1.2566371f64
+                fang(dim, pos.x + std.f64.cos(turn) * r, pos.z + std.f64.sin(turn) * 2.5f64, y, turn, 3i32, owner)
+            }
+        }
+        return
+    }
+    for line in 0u32..3u32 {
+        let turn: f64 = way + (line.to_i64() - 1i64).to_f64() * 0.4f64
+        for k in 0u32..16u32 {
+            let r: f64 = 1.25f64 * (k + 1u32).to_f64()
+            fang(dim, pos.x + std.f64.cos(turn) * r, pos.z + std.f64.sin(turn) * r, y, turn, k.to_i32(), owner)
+        }
+    }
+}
+
+/// What a spell does.
+priv fn perform(mut s: Server, i: u64, id: u8, pos: marrow.Vec3d, there: marrow.Vec3d) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let entity: ai.EntityId = s.mobs[i].entity
+    let dim: i32 = s.mobs[i].dim
+    let list: [u8; 5] = spells_of(s.mobs[i].kind)
+    for k in 0u64..5u64 {
+        if list[k] == id { s.mobs[i].ready[k] = std.num.max(s.mobs[i].ready[k], spell(id).cooldown) }
+    }
+    sound(dim, pos, done_sound(id), 1.0f32, 1.0f32)
+    if id == S_BUFF {
+        let near = around(dim, pos, 12.0f64, ai.ENTITY_NULL)
+        for pair in near {
+            let (other, info): (ai.EntityId, marrow.EntityInfo) = pair
+            if !is_illager(info.type_hash) { continue }
+            effect(other, "strength", 120i32, 0u8)
+            effect(other, "speed", 120i32, 0u8)
+            puff(dim, up(info.pos, 1.0f64), "minecraft:angry_villager", 10u32, 0.4f64, 0.15f32)
+        }
+    } else if id == S_UNDEAD {
+        let day: i64 = if marrow.WorldRead.world_info(dim) is .Some(w) { w.day_time % 24000i64 } else { 0i64 }
+        let count: u32 = if day >= 13000i64 && day < 23000i64 { 4u32 } else { 2u32 }
+        for _n in 0u32..count {
+            let _: ai.EntityId = summon(mut s, dim, pos, mc("zombie"))
+            let _: ai.EntityId = summon(mut s, dim, pos, mc("skeleton"))
+        }
+        s.mobs[i].summons += 1u8
+    } else if id == S_SKULL {
+        shoot_spell(mut s, i, "skull_bolt", up(pos, 2.5f64), up(there, 0.9f64), 0.6f64)
+        puff(dim, up(pos, 2.5f64), "minecraft:smoke", 40u32, 0.4f64, 0.15f32)
+    } else if id == S_MAGMA {
+        shoot_spell(mut s, i, "flying_magma", up(pos, 2.5f64), up(there, 0.9f64), 0.6f64)
+        puff(dim, up(pos, 2.5f64), "minecraft:smoke", 40u32, 0.4f64, 0.15f32)
+    } else if id == S_BLINK || id == S_ESCAPE {
+        puff(dim, up(pos, 1.0f64), if id == S_BLINK { "minecraft:witch" } else { "minecraft:smoke" }, 30u32, 0.4f64, 0.015f32)
+        let _: bool = teleport_away(mut s, entity, dim, pos)
+    } else if id == S_FLAMES {
+        if griefing(dim) { kindle_near(mut s, dim, there) }
+        let _: marrow.DamageEvent = marrow.WorldWrite.apply_damage(s.mobs[i].target, mc("indirect_magic"), 3.0f32, entity)
+        puff(dim, up(there, 1.0f64), "illagerinvasion:magic_flame", 30u32, 0.4f64, 0.08f32)
+    } else if id == S_ENCHANT {
+        if enchantable(dim, pos, entity) is .Some(found) {
+            let (other, item, meta): (ai.EntityId, u64, u32) = found
+            let _: bool = marrow.WorldWrite.entity_equip_set(other, 0u8, item, meta, 1u32)
+            if marrow.WorldRead.entity_get(other) is .Some(info) {
+                puff(dim, up(info.pos, 1.5f64), "minecraft:enchant", 50u32, 1.0f64, 0.1f32)
+            }
+        }
+    } else if id == S_LEVITATE {
+        blast(dim, pos, entity, bystanders(dim, pos, 6.0f64, entity), 4.0f32, 5.0f64, 0.6f32)
+        puff(dim, up(pos, 1.0f64), "minecraft:enchant", 150u32, 3.0f64, 0.1f32)
+    } else if id == S_INFERNO {
+        let near = foes(dim, pos, 6.0f64, entity)
+        for pair in near {
+            let (other, info): (ai.EntityId, marrow.EntityInfo) = pair
+            let _: bool = marrow.WorldWrite.entity_set_velocity(other, 0.0f32, 1.2f32, 0.0f32)
+            let _: marrow.DamageEvent = marrow.WorldWrite.apply_damage(other, mc("indirect_magic"), 6.0f32, entity)
+            let _: bool = marrow.WorldWrite.entity_set_fire(other, 120i32)
+            puff(dim, up(info.pos, 2.0f64), "minecraft:smoke", 10u32, 0.2f64, 0.015f32)
+            set_fire_at(dim, info.pos)
+        }
+    } else if id == S_BLAST {
+        blast(dim, pos, entity, foes(dim, pos, 6.0f64, entity), 11.0f32, 6.0f64, 0.65f32)
+        puff(dim, up(pos, 1.0f64), "minecraft:large_smoke", 350u32, 1.0f64, 0.3f32)
+    } else if id == S_SOULS {
+        for _n in 0u32..4u32 {
+            let soul: ai.EntityId = summon(mut s, dim, pos, mod_hash("surrendered"))
+            if !ai.EntityId.is_null(soul) {
+                let life: i32 = 20i32 * (30i32 + s.roll(90u64).to_i32())
+                s.newborn.push((soul, entity, life))
+            }
+        }
+    } else if id == S_RINGS {
+        fang_rings(dim, pos, entity)
+    } else if id == S_FANGS {
+        fang_lines(dim, pos, there, entity)
+    }
+}
+
+/// Vanilla fire where an entity stands, when that block gives way.
+priv fn set_fire_at(dim: i32, pos: marrow.Vec3d) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let x: i32 = std.f64.floor(pos.x).to_i32()
+    let y: i32 = std.f64.floor(pos.y).to_i32()
+    let z: i32 = std.f64.floor(pos.z).to_i32()
+    let name: str = block_name(marrow.WorldRead.get_block(dim, x, y, z))
+    if name != "minecraft:air" && name != "minecraft:short_grass" { return }
+    if block_name(marrow.WorldRead.get_block(dim, x, y - 1i32, z)) == "minecraft:air" { return }
+    if marrow.WorldRead.block_state_id("minecraft:fire") is .Some(state) { marrow.WorldWrite.set_block(dim, x, y, z, state) }
+}

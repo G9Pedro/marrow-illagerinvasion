@@ -1,0 +1,286 @@
+namespace illagerinvasion
+
+// Drawing the mobs. A Marrow mob has no model of its own, so each client hangs body parts on the
+// mobs near it, as items on the model's root. Model space is vanilla's: pixels of 1/16, y down,
+// 24 pixels above the feet at the origin.
+
+/// Ticks between two looks for new mobs.
+pub const SCAN_TICKS: u32 = 10u32
+priv const HAND_THIRD: u8 = 2u8
+priv const PX: f32 = 0.0625f32
+
+/// A mob being drawn.
+@derive(Copy)
+pub struct Seen {
+    /// The mob.
+    pub entity: ai.EntityId
+    /// Its kind.
+    pub kind: u8
+    /// Where its walk cycle is.
+    pub phase: f32
+    /// How hard it is walking, `0.0..=1.0`.
+    pub amount: f32
+    /// What was last drawn.
+    pub drawn: u64
+}
+
+/// Everything a client keeps.
+pub struct Client {
+    /// Mobs nearby.
+    pub seen: Vec<Seen>
+    /// What the server said about each mob's pose.
+    pub poses: Vec<(u64, u8)>
+    /// Client ticks.
+    pub ticks: u32
+    /// The open imbuing screen.
+    pub picks: Picks
+}
+
+/// An empty state.
+pub fn Client.new() -> Client {
+    Client { seen: Vec.new<Seen>(), poses: Vec.new<(u64, u8)>(), ticks: 0u32, picks: Picks.new() }
+}
+
+/// The client state of this session.
+pub fn claim_client() -> Option<marrow.StateLease<std.Box<Client>>> needs { marrow.Core } {
+    marrow.state_claim_client<std.Box<Client>>(|| std.Box.new<Client>(Client.new()))
+}
+
+/// Tells one player how a mob stands.
+pub fn send_pose(player_id: u32, entity: ai.EntityId, pose: u8) needs { marrow.Net } {
+    let packet: [u8; 9] = [0u8; 9]
+    for k in 0u64..8u64 {
+        packet[k] = ((entity.bits >> (k * 8u64)) & 0xFFu64).to_u8()
+    }
+    packet[8u64] = pose
+    let _: bool = marrow.Net.send_player(player_id, channel(), packet)
+}
+
+/// Keeps what the server says about a pose.
+pub fn Client.told(mut c: Client, packet: [u8]) {
+    if packet.len() != 9u64 { return }
+    let bits: u64 = 0u64
+    for k in 0u64..8u64 {
+        bits |= packet[k].to_u64() << (k * 8u64)
+    }
+    for i in 0u64..c.poses.len() {
+        let (other, _): (u64, u8) = c.poses[i]
+        if other == bits {
+            c.poses[i] = (bits, packet[8u64])
+            return
+        }
+    }
+    if c.poses.len() >= 512u64 { c.poses.clear() }
+    c.poses.push((bits, packet[8u64]))
+}
+
+priv fn pose_for(c: Client, bits: u64) -> u8 {
+    for entry in c.poses {
+        let (other, pose): (u64, u8) = entry
+        if other == bits { return pose }
+    }
+    POSE_CROSSED
+}
+
+/// One part: at `(x, y, z)` pixels from the model's origin, turned by `(rx, ry, rz)` degrees.
+priv struct Build {
+    pub list: [marrow.EntityAttachment; 12]
+    pub n: u64
+    /// Size of the whole mob.
+    pub size: f32
+    /// Added height of the whole mob, in blocks downwards.
+    pub drop: f32
+    pub tint: u32
+}
+
+priv fn Build.add(mut b: Build, item: u64, x: f32, y: f32, z: f32, rx: f32, ry: f32, rz: f32, scale: f32, context: u8) {
+    if b.n >= 12u64 { return }
+    let a: marrow.EntityAttachment = marrow.entity_attachment_default()
+    a.bone = marrow.ATTACH_BONE_ROOT
+    a.kind = marrow.ATTACH_KIND_ITEM
+    a.display_ctx = context
+    a.flags = marrow.ATTACH_FLAG_HURT_OVERLAY
+    a.item_hash = item
+    // Scaled about the feet, which are 1.501 blocks below the origin.
+    a.tx = x * PX * b.size
+    a.ty = 1.501f32 - (1.501f32 - y * PX) * b.size + b.drop
+    a.tz = z * PX * b.size
+    a.rx = rx
+    a.ry = ry
+    a.rz = rz
+    a.sx = scale * b.size
+    a.sy = scale * b.size
+    a.sz = scale * b.size
+    a.tint_rgba = b.tint
+    b.list[b.n] = a
+    b.n += 1u64
+}
+
+/// A body part whose model is turned `x` degrees about the side axis, and `z` about the front axis.
+priv fn Build.part(mut b: Build, name: str, part: str, px: f32, py: f32, pz: f32, x: f32, z: f32) {
+    let item: u64 = mod_hash("part_${name}_$part")
+    if z == 0.0f32 {
+        b.add(item, px, py, pz, 180.0f32 + x, 0.0f32, 0.0f32, 2.0f32, marrow.DISPLAY_CTX_NONE)
+        return
+    }
+    // Turned about z after x, written in the order the attachment applies: x, then y, then z.
+    let k: f32 = 0.017453292f32
+    let q: f32 = (180.0f32 + x) * k
+    let w: f32 = z * k
+    let cz: f32 = std.f32.cos(w)
+    let sz: f32 = std.f32.sin(w)
+    let cq: f32 = std.f32.cos(q)
+    let sq: f32 = std.f32.sin(q)
+    let a: f32 = std.f32.atan2(cz * sq, cq)
+    let bb: f32 = std.f32.asin(std.num.clamp(sz * sq, -1.0f32, 1.0f32))
+    let c: f32 = std.f32.atan2(sz * cq, cz)
+    b.add(item, px, py, pz, a / k, bb / k, c / k, 2.0f32, marrow.DISPLAY_CTX_NONE)
+}
+
+/// A vanilla item in the hand of an arm whose shoulder is at `(px, py)`, turned `x` degrees.
+priv fn Build.held(mut b: Build, item: u64, px: f32, py: f32, x: f32, side: f32) {
+    let k: f32 = 0.017453292f32
+    let turn: f32 = x * k
+    let hand: f32 = (x - 90.0f32) * k
+    // The arm down to the hand, then vanilla's own step into the item's grip.
+    let ay: f32 = 2.0f32 * std.f32.cos(turn)
+    let az: f32 = 2.0f32 * std.f32.sin(turn)
+    let gy: f32 = 2.0f32 * std.f32.cos(hand) - 10.0f32 * std.f32.sin(hand)
+    let gz: f32 = 2.0f32 * std.f32.sin(hand) + 10.0f32 * std.f32.cos(hand)
+    b.add(item, px - side, py + ay + gy, az + gz, x - 90.0f32, 180.0f32, 0.0f32, 1.0f32, HAND_THIRD)
+}
+
+/// Builds what one mob looks like now.
+priv fn dress(s: Seen, pose: u8, age: u32, head_pitch: f32) -> Build {
+    let b: Build = Build {
+        list: [marrow.entity_attachment_default(); 12]
+        n: 0u64
+        size: if s.kind == SURRENDERED { 1.0f32 } else { 0.9375f32 * species(s.kind).height / 1.92f32 }
+        drop: 0.0f32
+        tint: 0xFFFF_FFFFu32
+    }
+    let name: str = species(s.kind).path
+    let action: u8 = pose & 15u8
+    let t: f32 = age.to_f32()
+    let swing: f32 = std.f32.cos(s.phase * 0.6662f32) * s.amount * 57.29578f32
+    let leg: f32 = swing * 0.7f32
+    let arm: f32 = swing
+    if (pose & POSE_GLOW) != 0u8 { b.tint = 0x99BB_FFFFu32 }
+    let shake: f32 = if action == POSE_STUNNED { std.f32.sin(0.45f32 * t) * 17.0f32 } else { 0.0f32 }
+    let nod: f32 = if action == POSE_STUNNED { 23.0f32 } else { head_pitch }
+
+    if s.kind == SURRENDERED {
+        // Upstream draws it 0.35 blocks low; it floats with its legs together.
+        b.drop = 0.35f32
+        let reach: f32 = if action == POSE_ATTACK { 216.0f32 } else { std.f32.sin(t * 0.067f32) * 3.0f32 }
+        b.part(name, "head", 0.0f32, 0.0f32, 0.0f32, nod, 0.0f32)
+        b.part(name, "body", 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32)
+        b.part(name, "arm_r", -5.0f32, 2.0f32, 0.0f32, reach, 0.0f32)
+        b.part(name, "arm_l", 5.0f32, 2.0f32, 0.0f32, reach, 0.0f32)
+        b.part(name, "leg", -2.0f32, 12.0f32, 0.0f32, 10.0f32, 0.0f32)
+        b.part(name, "leg", 2.0f32, 12.0f32, 0.0f32, 14.0f32, 0.0f32)
+        return b
+    }
+
+    let floats: bool = s.kind == INVOKER
+    if floats { b.drop = -(0.3f32 + std.f32.sin(t * 0.1f32) * 0.0175f32) }
+    b.part(name, "head", 0.0f32, 0.0f32, 0.0f32, nod, shake)
+    b.part(name, "body", 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32)
+    let step: f32 = if floats { 0.0f32 } else { leg }
+    b.part(name, "leg", -2.0f32, 12.0f32, 0.0f32, step, 0.0f32)
+    b.part(name, "leg", 2.0f32, 12.0f32, 0.0f32, -step, 0.0f32)
+
+    let shield: bool = (pose & POSE_SHIELD) != 0u8
+    if action == POSE_CROSSED && s.kind != MARAUDER && s.kind != INQUISITOR {
+        b.part(name, "arms", 0.0f32, 3.0f32, -1.0f32, -43.0f32, 0.0f32)
+        if s.kind == ARCHIVIST { b.add(marrow.channel_hash("minecraft:book"), 0.0f32, 5.0f32, -6.0f32, 180.0f32, 0.0f32, 0.0f32, 0.6f32, marrow.DISPLAY_CTX_NONE) }
+        return b
+    }
+    let right: f32 = -arm * 0.5f32
+    let left: f32 = arm * 0.5f32
+    let spread: f32 = 0.0f32
+    let bow: bool = s.kind == PROVOKER || s.kind == ALCHEMIST
+    if action == POSE_CAST {
+        right = std.f32.cos(t * 0.6662f32) * 14.0f32
+        left = right
+        spread = 135.0f32
+    } else if action == POSE_ATTACK {
+        if bow {
+            right = -90.0f32
+            left = -90.0f32
+        } else if s.kind == BASHER || s.kind == INQUISITOR || s.kind == MARAUDER {
+            right = -103.0f32 + std.f32.sin(t * 0.19f32) * 3.0f32
+        }
+    } else if action == POSE_STUNNED {
+        right = -14.0f32
+        left = -14.0f32
+    }
+    b.part(name, "arm_r", -5.0f32, 2.0f32, 0.0f32, right, spread)
+    b.part(name, "arm_l", 5.0f32, 2.0f32, 0.0f32, left, -spread)
+
+    let weapon: str = if s.kind == BASHER {
+        if shield { "shield" } else { "stone_axe" }
+    } else if s.kind == INQUISITOR {
+        "stone_sword"
+    } else if bow && action == POSE_ATTACK {
+        "bow"
+    } else {
+        ""
+    }
+    if !weapon.is_empty() { b.held(marrow.channel_hash("minecraft:$weapon"), -5.0f32, 2.0f32, right, 1.0f32) }
+    if s.kind == INQUISITOR && shield { b.held(marrow.channel_hash("minecraft:shield"), 5.0f32, 2.0f32, left, -1.0f32) }
+    if s.kind == MARAUDER && action == POSE_ATTACK { b.held(mod_hash("platinum_infused_hatchet"), -5.0f32, 2.0f32, right, 1.0f32) }
+    b
+}
+
+/// What the drawing depends on; the same value needs no new attachments.
+priv fn signature(s: Seen, pose: u8, age: u32, pitch: f32) -> u64 {
+    let action: u8 = pose & 15u8
+    let moving: bool = s.amount > 0.01f32 || action != POSE_CROSSED && action != POSE_ATTACK || s.kind == INVOKER || s.kind == SURRENDERED
+    let clock: u64 = if moving { age.to_u64() + 1u64 } else { 0u64 }
+    let look: u64 = (pitch + 180.0f32).to_u32().to_u64()
+    pose.to_u64() | (look << 8u64) | (clock << 24u64)
+}
+
+/// Looks for the mobs near the local player.
+priv fn scan(mut c: Client) needs { marrow.WorldRead } {
+    let dim: i32 = marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID)
+    let pos: marrow.Vec3d = marrow.WorldRead.player_pos(marrow.LOCAL_PLAYER_ID)
+    let found: [ai.EntityId; 1024] = [ai.ENTITY_NULL; 1024]
+    let r: f64 = 80.0f64
+    let n: u32 = marrow.WorldRead.entity_query_box(dim, at(pos.x - r, pos.y - r, pos.z - r), at(pos.x + r, pos.y + r, pos.z + r), mut found)
+    let next: Vec<Seen> = Vec.new<Seen>()
+    for i in 0u64..std.num.min(n.to_u64(), 1024u64) {
+        let .Some(info) = marrow.WorldRead.entity_get(found[i]) else { continue }
+        let kind: u64 = kind_of(info.type_hash)
+        if kind == KINDS { continue }
+        let one: Seen = Seen { entity: found[i], kind: kind.to_u8(), phase: 0.0f32, amount: 0.0f32, drawn: 0u64 }
+        for old in c.seen {
+            if old.entity.bits == found[i].bits { one = old }
+        }
+        next.push(one)
+    }
+    c.seen = move next
+}
+
+/// Moves and redraws the mobs nearby.
+pub fn Client.animate(mut c: Client) needs { marrow.WorldRead, marrow.Gpu } {
+    if c.ticks % SCAN_TICKS == 0u32 { scan(mut c) }
+    c.ticks += 1u32
+    for i in 0u64..c.seen.len() {
+        let one: Seen = c.seen[i]
+        let .Some(info) = marrow.WorldRead.entity_get(one.entity) else { continue }
+        let speed: f32 = std.f64.sqrt(info.vel.x * info.vel.x + info.vel.z * info.vel.z).to_f32()
+        let wanted: f32 = std.num.min(speed * 4.0f32, 1.0f32)
+        one.amount += (wanted - one.amount) * 0.4f32
+        if one.amount < 0.01f32 { one.amount = 0.0f32 }
+        one.phase += one.amount
+        let pose: u8 = pose_for(c, one.entity.bits)
+        let mark: u64 = signature(one, pose, c.ticks, info.pitch)
+        if mark != one.drawn {
+            let b: Build = dress(one, pose, c.ticks, info.pitch)
+            if marrow.Gpu.entity_attachments_set(one.entity, b.list[0u64..b.n]) { one.drawn = mark }
+        }
+        c.seen[i] = one
+    }
+}
